@@ -49,6 +49,11 @@ public struct HookEvent: @unchecked Sendable {
     /// `island_step`: the step text for the row, sent by Task Autopilot with its PostToolUse events (Claude Code
     /// never sends it). Display only: one line, capped at `maxStepLabel`.
     public var stepLabel: String? = nil
+    /// Stop: background helpers / commands the session started and has not heard back from (read from
+    /// the transcript tail by the spool reader). Non-empty = the turn ended but the work has not.
+    public var backgroundTasks: [BackgroundTasks.Task] = []
+    /// Stop: the question the reply ends on (from the full reply, before capping), if any.
+    public var closingQuestion: String? = nil
     public var receivedAt: Date
     public var origin: EventOrigin
 
@@ -146,7 +151,10 @@ public struct HookEvent: @unchecked Sendable {
         e.message = p["message"] as? String
         e.notificationType = p["notification_type"] as? String
         e.source = p["source"] as? String
-        e.lastAssistantMessage = (p["last_assistant_message"] as? String).map { String($0.prefix(LastMessage.keepChars)) }
+        if let full = p["last_assistant_message"] as? String {
+            e.lastAssistantMessage = String(full.prefix(LastMessage.keepChars))
+            e.closingQuestion = ClosingQuestion.find(String(full.suffix(2000)))
+        }
         if let step = p["island_step"] as? String {
             let line = step.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             if !line.isEmpty { e.stepLabel = StepLabel.clip(line, maxStepLabel) }

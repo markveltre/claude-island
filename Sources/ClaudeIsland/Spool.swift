@@ -103,7 +103,11 @@ final class SpoolReader {
             defer { try? fm.removeItem(at: url) }
             if let maxAge, now.timeIntervalSince(mtime) > maxAge { continue }
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
-            if let e = HookEvent.parseSpooled(data, fileName: url.lastPathComponent, receivedAt: mtime) {
+            if var e = HookEvent.parseSpooled(data, fileName: url.lastPathComponent, receivedAt: mtime) {
+                // A turn can end with helpers still running in the background; check before it counts as done.
+                if e.kind == .stop, let path = e.transcriptPath, let tail = BackgroundTasks.tail(path: path) {
+                    e.backgroundTasks = BackgroundTasks.pending(transcript: tail, now: now)
+                }
                 events.append(e)
             }
         }

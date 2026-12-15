@@ -146,6 +146,13 @@ public struct ProgressTracker: Equatable, Sendable {
 
 /// Human labels and estimate keys for a tool call.
 public enum StepLabel {
+    /// A one-line, non-empty string from a tool input field.
+    static func plain(_ v: Any?) -> String? {
+        guard let s = v as? String else { return nil }
+        let line = s.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        return line.isEmpty ? nil : line
+    }
+
     public static func label(tool: String, input: JSONObject?) -> String {
         let input = input ?? [:]
         func file(_ key: String = "file_path") -> String? {
@@ -153,28 +160,36 @@ public enum StepLabel {
         }
         switch tool {
         case "Bash":
-            let cmd = ((input["command"] as? String) ?? "").split(separator: "\n").first.map(String.init) ?? ""
-            return "Running: " + clip(cmd.trimmingCharacters(in: .whitespaces), 48)
+            // Claude writes a plain-words description for each command ("Run the tests"); show that,
+            // never the raw shell text.
+            if let d = plain(input["description"]) { return clip(d, 60) }
+            return "Running a command"
         case "Edit", "MultiEdit": return "Editing " + (file() ?? "a file")
         case "Write": return "Writing " + (file() ?? "a file")
         case "NotebookEdit": return "Editing " + (file("notebook_path") ?? "a notebook")
         case "Read": return "Reading " + (file() ?? "a file")
-        case "Grep": return "Searching " + clip("\u{201C}\((input["pattern"] as? String) ?? "")\u{201D}", 40)
-        case "Glob": return "Finding " + clip((input["pattern"] as? String) ?? "files", 40)
+        case "Grep": return "Searching the code"
+        case "Glob": return "Finding files"
         case "WebFetch":
             let host = (input["url"] as? String).flatMap { URL(string: $0)?.host } ?? "the web"
             return "Fetching " + host
         case "WebSearch": return "Searching the web"
         case "Task", "Agent":
-            return "Delegating: " + clip((input["description"] as? String) ?? "subagent", 40)
+            return "Helper: " + clip(plain(input["description"]) ?? "working on a piece", 50)
         case "AskUserQuestion": return "Asking you a question"
         case "ExitPlanMode": return "Plan ready for review"
         case "TodoWrite", "TaskCreate", "TaskUpdate": return "Updating task list"
         default:
             if tool.hasSuffix("update_plan") { return "Updating task list" }
             if tool.hasPrefix("mcp__") {
-                let words = tool.components(separatedBy: "__").last ?? tool
-                return "Using " + words.replacingOccurrences(of: "_", with: " ")
+                let parts = tool.components(separatedBy: "__")
+                let server = parts.count > 1 ? parts[1].lowercased() : ""
+                if server.contains("chrome") { return "Working in Chrome" }
+                if server.contains("browser") { return "Working in the browser" }
+                if server.contains("computer") { return "Using your Mac" }
+                if server.contains("artifact") { return "Publishing a page" }
+                let words = (parts.last ?? tool).replacingOccurrences(of: "_", with: " ")
+                return "Using " + words
             }
             return "Using " + tool
         }

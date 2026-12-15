@@ -25,6 +25,9 @@ public struct Session: Identifiable, Sendable {
     public var stepLabel: String = "Starting"
     public var stepStartedAt: Date
     public var stepKey: String?        // estimate key while a tool runs
+    /// Background helpers the last finished reply left running (0 = none). While > 0 the session stays
+    /// "working" and is exempt from the stuck-working rule (helpers can run quietly for a long time).
+    public var helpers = 0
     public var progress = ProgressTracker()
     public var lastEventAt: Date
     public var pid: Int32?
@@ -249,7 +252,27 @@ public final class SessionStore {
                 s.attentionReason = e.message ?? "Needs your attention"
                 set(&s, .needsYou, now)
             }
+        case .stop where e.closingQuestion != nil:
+            // The reply ends by asking the user something: waiting on them, not finished.
+            s.helpers = e.backgroundTasks.count
+            s.pendingTools.removeAll()
+            s.lastToolFailed = false
+            if let m = e.lastAssistantMessage { s.lastMessage = m }
+            s.progress.endTurn()
+            s.attentionReason = "Asked you a question"
+            set(&s, .needsYou, now)
+            s.question = e.closingQuestion
+            step(&s, "Waiting for your answer", now)
+        case .stop where !e.backgroundTasks.isEmpty:
+            // The reply ended but helpers it started are still running: not finished yet.
+            s.pendingTools.removeAll()
+            s.attentionReason = nil
+            if let m = e.lastAssistantMessage { s.lastMessage = m }
+            s.helpers = e.backgroundTasks.count
+            set(&s, .working, now)
+            step(&s, BackgroundTasks.summary(e.backgroundTasks) ?? "Waiting on helpers", now)
         case .stop:
+            s.helpers = 0
             s.pendingTools.removeAll()
             s.lastToolFailed = false
             s.attentionReason = nil
@@ -351,7 +374,7 @@ public final class SessionStore {
             let silent = now.timeIntervalSince(s.lastEventAt)
             var to: SessionState?
             if s.state == .done && now.timeIntervalSince(s.stateSince) > config.doneToIdle { to = .idle }
-            if s.state == .working && s.pendingTools.isEmpty && silent > config.stuckWorkingToIdle { to = .idle }
+            if s.state == .working && s.pendingTools.isEmpty && s.helpers == 0 && silent > config.stuckWorkingToIdle { to = .idle }
             if let to {
                 let from = s.state
                 set(&s, to, now)

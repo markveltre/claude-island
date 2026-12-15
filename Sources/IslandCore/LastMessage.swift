@@ -109,3 +109,21 @@ public enum LastMessage {
         s.count <= n ? s : String(s.prefix(n - 1)).trimmingCharacters(in: .whitespaces) + "\u{2026}"
     }
 }
+
+/// The question a reply ends on ("Should I publish it to GitHub as v1.0.2?"), or nil. A turn that ends
+/// on a question is waiting for the user, not finished. Only the reply's last line counts, so a
+/// question asked mid-reply and then answered does not; code blocks never count.
+public enum ClosingQuestion {
+    public static func find(_ reply: String) -> String? {
+        let lines = reply.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard var last = lines.last(where: { !$0.isEmpty }), !last.hasPrefix("```"),
+              lines.filter({ $0.hasPrefix("```") }).count % 2 == 0 else { return nil }
+        // Markdown dressing: quote / list markers, emphasis, inline code.
+        while let f = last.first, ">-*+#".contains(f) { last.removeFirst(); last = last.trimmingCharacters(in: .whitespaces) }
+        last = last.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " _*"))
+        guard last.hasSuffix("?"), last.count >= 6 else { return nil }
+        return StepLabel.clip(last, 200)
+    }
+}
+

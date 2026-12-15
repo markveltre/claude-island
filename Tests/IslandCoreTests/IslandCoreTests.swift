@@ -73,6 +73,15 @@ final class StateMachineTests: XCTestCase {
                   message: msg, notificationType: type, pid: 42, receivedAt: t0.addingTimeInterval(dt))
     }
 
+    func testStepLabelsArePlainWords() {
+        XCTAssertEqual(StepLabel.label(tool: "Bash", input: ["command": "B=~/.local/x; strings -a $B | grep foo", "description": "Look for hook events\nmore"]), "Look for hook events")
+        XCTAssertEqual(StepLabel.label(tool: "Bash", input: ["command": "rm -rf build", "description": "  "]), "Running a command")
+        XCTAssertEqual(StepLabel.label(tool: "Grep", input: ["pattern": "foo|bar\\("]), "Searching the code")
+        XCTAssertEqual(StepLabel.label(tool: "Agent", input: ["description": "Review the change"]), "Helper: Review the change")
+        XCTAssertEqual(StepLabel.label(tool: "mcp__claude-in-chrome__computer", input: nil), "Working in Chrome")
+        XCTAssertEqual(StepLabel.label(tool: "mcp__computer-use__app_click", input: nil), "Using your Mac")
+    }
+
     func testHappyPathTransitions() {
         let st = SessionStore()
         XCTAssertEqual(st.apply(ev(.sessionStart)), [StateChange(sessionId: "s1", from: nil, to: .idle)])
@@ -80,7 +89,7 @@ final class StateMachineTests: XCTestCase {
         XCTAssertEqual(st.session("s1")?.firstPrompt, "Fix the login bug please")
         XCTAssertEqual(st.session("s1")?.folderName, "MyProject")
         XCTAssertEqual(st.apply(ev(.preToolUse, 2, tool: "Bash", input: ["command": "npm test"], id: "t1")), [])
-        XCTAssertEqual(st.session("s1")?.stepLabel, "Running: npm test")
+        XCTAssertEqual(st.session("s1")?.stepLabel, "Running a command")
         XCTAssertEqual(st.session("s1")?.stepKey, "Bash:npm")
         st.apply(ev(.postToolUse, 12, tool: "Bash", id: "t1"))
         XCTAssertEqual(st.session("s1")?.stepLabel, "Thinking\u{2026}")

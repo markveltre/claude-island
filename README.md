@@ -20,6 +20,7 @@ Hover to see the list, click a row to jump to that session.
 - **Jump to a session.** Click a row to bring its Terminal / iTerm2 tab or Claude desktop window forward. Press **⌃⌥Space** anywhere to jump to the next session that needs you.
 - **Previews.** Rest on a row's speech-bubble icon to read Claude's last message, or the question it is waiting on.
 - **What matters first.** Sessions that need you sit at the top, then ones that just finished, then working, then idle.
+- **Not done until it's done.** A chat stays "working" while helpers it started in the background are still running, and a reply that ends with a question for you counts as "needs you", not finished.
 - **Progress and time estimates** from each session's task list and past runs.
 - **Quiet when it should be.** Mute for an hour or until tomorrow; it holds alerts in Focus, in full screen and while you're already in Claude.
 - **Tidy.** Clear finished chats from the island (the sessions keep running).
