@@ -245,6 +245,9 @@ final class IslandController {
         self.model = model
         let root = IslandRootView(model: model)
         let host = FirstClickHostingView(rootView: root)
+        // The panel's frame is set by hand (relayout); without this the hosting view re-measures the
+        // whole SwiftUI tree for window min / max sizes on every update.
+        host.sizingOptions = []
         panel.contentView = host
         panel.ignoresMouseEvents = true
         model.onModeChange = { [weak self] m in self?.modeChanged(m) }
@@ -259,6 +262,11 @@ final class IslandController {
         // Menus / status items change when apps switch; re-measure then.
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.remeasure() }
+            })
+        // A space change can swap a full-screen space for a normal one without an app switch.
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.remeasure() }
             })
         installMouseMonitors()
@@ -347,11 +355,33 @@ final class IslandController {
         pollTimer = nil
         guard want else { return }
         let t = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.remeasure(readMenus: false) }
+            MainActor.assumeIsolated { self?.poll() }
         }
         t.tolerance = pollInterval * 0.3
         RunLoop.main.add(t, forMode: .common)
         pollTimer = t
+    }
+
+    private var lastNearTop = Date.distantPast
+    private var skippedPolls = 0
+    /// Pointer heights that reveal (or keep) a full-screen space's menu bar: the bar itself plus a margin.
+    private var menuBarZone: CGFloat { geometry.screenFrame.maxY - geometry.height - 8 }
+
+    /// One poll tick. In a full-screen space the menu bar slides in while the pointer is at the top
+    /// of the screen (noted on every mouse move, and here), so the 1 s poll (a window-list query,
+    /// ~10 ms each) runs only then and for a few seconds after; otherwise it is the same slow 15 s
+    /// check as outside full screen (which also covers a menu bar opened from the keyboard).
+    private func poll() {
+        if fullScreen {
+            let now = Date()
+            if NSEvent.mouseLocation.y > menuBarZone { lastNearTop = now }
+            if now.timeIntervalSince(lastNearTop) > 4 {
+                skippedPolls += 1
+                if skippedPolls < 15 { return }
+            }
+        }
+        skippedPolls = 0
+        remeasure(readMenus: false)
     }
 
     // MARK: mouse
@@ -391,6 +421,8 @@ final class IslandController {
     private func mouseMoved() {
         let p = NSEvent.mouseLocation
         let L = model.layout
+        // Full screen: the pointer at the top edge is what slides the menu bar in (see poll()).
+        if fullScreen, p.y > menuBarZone { lastNearTop = Date() }
         // Far below the island and nothing pending: nothing to do.
         if p.y < L.window.maxY - 60 - L.shape.height, !hover.isOpen, hover.deadline == nil, panel.ignoresMouseEvents {
             if model.lookEyes != nil { model.look(pointerX: nil, spriteMidX: 0) }

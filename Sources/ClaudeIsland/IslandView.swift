@@ -169,9 +169,9 @@ struct Pie: Shape {
     }
 }
 
-/// One dot per session, most urgent first (see StatusDots): orange pulsing = working, amber blinking =
-/// needs you, green = done (dim once seen), grey = idle. Animates only while something is working or
-/// needs you; otherwise the TimelineView is paused (no redraws).
+/// One dot per session, most urgent first (see StatusDots): orange = working, amber blinking =
+/// needs you, green = done (dim once seen), grey = idle. The blink is a Core Animation loop on the
+/// dot's layer (LayerPulse), so nothing here redraws on a timer.
 struct StatusDotsView: View {
     @ObservedObject var model: AppModel
     let width: CGFloat
@@ -182,20 +182,21 @@ struct StatusDotsView: View {
 
     var body: some View {
         let r = StatusDots.layout(model.sessions, width: Double(width), seenAt: model.seenAt, now: Date())
-        let live = r.dots.contains { $0.animating }
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: !live)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: StatusDots.spacing) {
-                ForEach(Array(r.dots.enumerated()), id: \.offset) { i, d in
-                    DotView(dot: d, color: color(d))
-                        .opacity(d.animating ? opacity(d, t: t + Double(i) * 0.2) : (d.fresh ? 1 : 0.45))
+        HStack(spacing: StatusDots.spacing) {
+            ForEach(Array(r.dots.enumerated()), id: \.offset) { i, d in
+                if d.animating {
+                    // Gentle blink, 1.2 s per cycle, each dot 0.2 s ahead of the one before it.
+                    LayerPulse(low: 0.35, half: 0.6, phase: Double(i) * 0.2) { DotView(dot: d, color: color(d)) }
+                        .frame(width: CGFloat(d.size), height: CGFloat(d.size))
+                } else {
+                    DotView(dot: d, color: color(d)).opacity(d.fresh ? 1 : 0.45)
                 }
-                if r.overflow > 0 {
-                    Text("+\(r.overflow)")
-                        .font(.system(size: 8.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .fixedSize()
-                }
+            }
+            if r.overflow > 0 {
+                Text("+\(r.overflow)")
+                    .font(.system(size: 8.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .fixedSize()
             }
         }
         .accessibilityElement()
@@ -208,15 +209,6 @@ struct StatusDotsView: View {
         case .needsYou: Self.needsYou
         case .done: Self.done
         case .idle: .white.opacity(0.3)
-        }
-    }
-
-    private func opacity(_ d: StatusDot, t: Double) -> Double {
-        switch d.state {
-        case .working: 0.6 + 0.4 * (0.5 + 0.5 * sin(t * 2 * .pi / 1.6))        // soft pulse
-        case .needsYou: 0.35 + 0.65 * (0.5 + 0.5 * cos(t * 2 * .pi / 1.2))      // gentle blink
-        case .done: d.fresh ? 1 : 0.45
-        case .idle: 1
         }
     }
 }
