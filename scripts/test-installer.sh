@@ -40,13 +40,17 @@ J
 orig=$(canon "$d/settings.json")
 inst "$d/settings.json" "$d/sup" && ok "install" || bad "install: $(cat "$T/err")"
 one=$(canon "$d/settings.json")
+nb=$(ls "$d" | grep -c claude-island-backup)
 inst "$d/settings.json" "$d/sup" && [ "$(canon "$d/settings.json")" = "$one" ] && ok "second install changes nothing" || bad "not idempotent"
+[ "$(ls "$d" | grep -c claude-island-backup)" = "$nb" ] && ok "second install: no new backup" || bad "second install wrote a backup"
 n=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum("island-hook" in h.get("command","") for v in d["hooks"].values() for e in v for h in e.get("hooks",[])))' "$d/settings.json")
 [ "$n" = 10 ] && ok "10 island hooks (one per event)" || bad "island hooks: $n"
+a=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print([(e.get("matcher"), h.get("timeout")) for e in d["hooks"]["PermissionRequest"] for h in e.get("hooks",[]) if "island-answer" in h.get("command","")])' "$d/settings.json")
+[ "$a" = "[('AskUserQuestion', 600)]" ] && ok "answer hook: PermissionRequest, matcher AskUserQuestion, timeout 600" || bad "answer hook entry: $a"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); s=json.dumps(d); assert "say done" in s and "lint.sh" in s' "$d/settings.json" && ok "other hooks kept" || bad "other hooks lost"
-[ -x "$d/sup/bin/island-hook" ] && ok "hook copied + executable" || bad "hook missing"
+[ -x "$d/sup/bin/island-hook" ] && [ -x "$d/sup/bin/island-answer" ] && ok "hooks copied + executable" || bad "hook missing"
 uninst "$d/settings.json" "$d/sup" && [ "$(canon "$d/settings.json")" = "$orig" ] && ok "uninstall restores original" || bad "uninstall differs"
-[ ! -e "$d/sup/bin/island-hook" ] && ok "hook copy removed" || bad "hook copy left"
+[ ! -e "$d/sup/bin/island-hook" ] && [ ! -e "$d/sup/bin/island-answer" ] && ok "hook copies removed" || bad "hook copy left"
 
 echo "formatting preserved (no trailing newline, 4-space indent, non-ASCII)"
 d="$T/format"; mkdir -p "$d/sup"
@@ -71,13 +75,14 @@ if [ -f "$HOME/.claude/settings.json" ]; then
     # change nothing. Then strip them (copy only) so the round trip below starts without them.
     had=$(grep -o 'bin/island-hook' "$d/settings.json" | wc -l | tr -d ' ')
     inst "$d/settings.json" "$d/sup"; now=$(grep -o 'bin/island-hook' "$d/settings.json" | wc -l | tr -d ' ')
-    [ "$now" = 10 ] && ok "upgrade: $had -> 10 island hooks ($(cat "$T/out"))" || bad "upgrade left $now island hooks"
+    [ "$now" = 10 ] && ok "upgrade: $had -> 10 island hooks ($(tr '\n' ' ' < "$T/out"))" || bad "upgrade left $now island hooks"
+    [ "$(grep -o 'bin/island-answer' "$d/settings.json" | wc -l | tr -d ' ')" = 1 ] && ok "upgrade: answer hook added once" || bad "upgrade: answer hook count"
     b=$(md5 -q "$d/settings.json")
     inst "$d/settings.json" "$d/sup" && [ "$(md5 -q "$d/settings.json")" = "$b" ] \
       && ok "already installed: install is a byte-identical no-op" || bad "re-install changed the file"
     rm -f "$d/sup/install-manifest.json"
     uninst "$d/settings.json" "$d/sup"
-    grep -q 'bin/island-hook' "$d/settings.json" && bad "strip left island hooks" || ok "uninstall strips every island hook"
+    grep -q 'bin/island-hook\|bin/island-answer' "$d/settings.json" && bad "strip left island hooks" || ok "uninstall strips every island hook"
   fi
   b=$(md5 -q "$d/settings.json")
   inst "$d/settings.json" "$d/sup" && uninst "$d/settings.json" "$d/sup" && [ "$(md5 -q "$d/settings.json")" = "$b" ] \
@@ -104,7 +109,9 @@ else
     uninst "$d/py/settings.json" "$d/sup"
     sinst "$d/sw/settings.json" "$d/sup" || bad "$1: swift install: $(cat "$T/err")"
     cmp -s "$d/py.out" "$d/sw/settings.json" && ok "$1: same bytes as the python installer" || bad "$1: swift output differs from python"
+    nb=$(ls "$d/sw" | grep -c claude-island-backup)
     sinst "$d/sw/settings.json" "$d/sup" && cmp -s "$d/py.out" "$d/sw/settings.json" && ok "$1: swift re-install is a no-op" || bad "$1: swift not idempotent"
+    [ "$(ls "$d/sw" | grep -c claude-island-backup)" = "$nb" ] && ok "$1: swift re-install writes no backup" || bad "$1: swift re-install wrote a backup"
     [ "$("$APPBIN" --hooks status "$d/sw/settings.json" "$d/sup")" = connected ] && ok "$1: status connected" || bad "$1: status not connected"
     uninst "$d/sw/settings.json" "$d/sup"   # python undoes swift
     [ "$(md5 -q "$d/sw/settings.json")" = "$b" ] && ok "$1: python uninstall restores swift install" || bad "$1: python could not undo swift"

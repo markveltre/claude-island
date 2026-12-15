@@ -317,15 +317,17 @@ final class AuditRound3Tests: XCTestCase {
     /// front); mute / Focus / full screen / Reduce Motion / an invisible wing still stop it.
     func testHelloGateIgnoresClaudeFrontmost() {
         let claude = AlertContext(claudeFrontmost: true, focusOn: false, fullScreen: false)
-        XCTAssertEqual(AlertGate.decide(claude), .skip, "alerts still skip while Claude is in front")
+        XCTAssertEqual(AlertGate.decide(claude), .show, "alerts show while Claude is in front (2026-12-14)")
         XCTAssertTrue(HelloDay.allowed(claude, muted: false, reduceMotion: false, wingVisible: true))
         XCTAssertFalse(HelloDay.allowed(claude, muted: true, reduceMotion: false, wingVisible: true))
         XCTAssertFalse(HelloDay.allowed(claude, muted: false, reduceMotion: true, wingVisible: true))
         XCTAssertFalse(HelloDay.allowed(claude, muted: false, reduceMotion: false, wingVisible: false))
         XCTAssertFalse(HelloDay.allowed(AlertContext(claudeFrontmost: false, focusOn: true, fullScreen: false),
                                         muted: false, reduceMotion: false, wingVisible: true))
-        XCTAssertFalse(HelloDay.allowed(AlertContext(claudeFrontmost: true, focusOn: false, fullScreen: true),
-                                        muted: false, reduceMotion: false, wingVisible: true))
+        XCTAssertTrue(HelloDay.allowed(AlertContext(claudeFrontmost: true, focusOn: false, fullScreen: true),
+                                       muted: false, reduceMotion: false, wingVisible: true), "Claude full screen is not quiet")
+        XCTAssertFalse(HelloDay.allowed(AlertContext(claudeFrontmost: false, focusOn: false, fullScreen: true),
+                                        muted: false, reduceMotion: false, wingVisible: true), "another full-screen app is")
         // denied -> not marked -> still due at the next calm moment that day
         let h = HelloDay(lastDay: "2026-12-14")
         XCTAssertTrue(h.due(at(15, 9), userPresent: true, calendar: cal()))

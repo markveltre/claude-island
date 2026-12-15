@@ -52,13 +52,15 @@ final class HookInstallerTests: XCTestCase {
     var dir: URL!
     var settings: URL { dir.appendingPathComponent("settings.json") }
     var support: URL { dir.appendingPathComponent("Application Support/ClaudeIsland") }
-    var hookSource: URL { dir.appendingPathComponent("island-hook-src") }
+    var hookSource: URL { dir.appendingPathComponent("src/island-hook") }
+    var answerSource: URL { dir.appendingPathComponent("src/island-answer") }
     var inst: HookInstaller { HookInstaller(settings: settings, support: support) }
 
     override func setUpWithError() throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("island-inst-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("src"), withIntermediateDirectories: true)
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: hookSource)
+        try Data("#!/bin/sh\n# answer\nexit 0\n".utf8).write(to: answerSource)
     }
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: dir) }
@@ -79,10 +81,17 @@ final class HookInstallerTests: XCTestCase {
             let matcher = HookInstaller.toolEvents.contains(ev) ? #""matcher": "*", "# : ""
             hooks.append(#""\#(ev)": [{\#(matcher)"hooks": [{"type": "command", "command": "\#(cmd)", "timeout": 2}]}]"#)
         }
-        let text = "{\"model\": \"x\", \"hooks\": {\(hooks.joined(separator: ", "))}}"
+        let older = "{\"model\": \"x\", \"hooks\": {\(hooks.joined(separator: ", "))}}"
+        // v1.0.2 and earlier: the 10 status hooks only. Needs repair to add the answer hook; still
+        // counts as installed (so no first-run tour).
+        XCTAssertEqual(HookInstaller.status(settingsText: older, hookFilePresent: true), .partial(wired: 10))
+        XCTAssertTrue(HookInstaller.status(settingsText: older, hookFilePresent: true).hasInstall)
+        let answer = #"{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "\"/Users/someone/Library/Application Support/ClaudeIsland/bin/island-answer\"", "timeout": 600}]}"#
+        let text = older.replacingOccurrences(of: #""PermissionRequest": [{"#, with: #""PermissionRequest": [\#(answer), {"#)
+        XCTAssertNotEqual(text, older)
+        XCTAssertTrue(HookInstaller.answerWired(in: try OJSON.parse(text)))
         XCTAssertEqual(HookInstaller.status(settingsText: text, hookFilePresent: true), .connected)
-        XCTAssertTrue(HookInstaller.status(settingsText: text, hookFilePresent: true).hasInstall)
-        // Hook script deleted: needs repair, still counts as installed (so no first-run tour).
+        // Hook script deleted: needs repair.
         XCTAssertEqual(HookInstaller.status(settingsText: text, hookFilePresent: false), .partial(wired: 10))
     }
 
@@ -107,9 +116,11 @@ final class HookInstallerTests: XCTestCase {
         try write(original)
         XCTAssertEqual(inst.status(), .notConnected)
         let r = try inst.install(hookSource: hookSource)
-        XCTAssertEqual(r.events.count, 10)
+        XCTAssertEqual(r.events.count, 11, "10 status events + the answer hook")
         XCTAssertEqual(inst.status(), .connected)
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: inst.hookFile.path))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: inst.answerFile.path))
+        XCTAssertEqual(try Data(contentsOf: inst.answerFile), try Data(contentsOf: answerSource))
         let once = try read()
         XCTAssertTrue(once.contains("say done") && once.contains("lint.sh"))
         XCTAssertTrue(once.contains(inst.command.replacingOccurrences(of: "\"", with: "\\\"")))
@@ -117,14 +128,19 @@ final class HookInstallerTests: XCTestCase {
         XCTAssertLessThan(once.range(of: "\"model\"")!.lowerBound, once.range(of: "\"hooks\"")!.lowerBound)
         XCTAssertLessThan(once.range(of: "\"Stop\"")!.lowerBound, once.range(of: "\"SessionStart\"")!.lowerBound)
 
+        XCTAssertEqual(backups(), 1, "the change is backed up first")
+        let mtime = try FileManager.default.attributesOfItem(atPath: settings.path)[.modificationDate] as? Date
         let again = try inst.install(hookSource: hookSource)
         XCTAssertEqual(again.events, [])
+        XCTAssertNil(again.backup)
         XCTAssertEqual(try read(), once, "second install changes nothing")
-        XCTAssertEqual(backups(), 2, "each change is backed up first")
+        XCTAssertEqual(backups(), 1, "nothing to change: no new backup")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: settings.path)[.modificationDate] as? Date, mtime, "file not rewritten")
 
         try inst.uninstall()
         XCTAssertEqual(try read(), original, "byte-identical restore")
         XCTAssertFalse(FileManager.default.fileExists(atPath: inst.hookFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inst.answerFile.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: inst.manifest.path))
         XCTAssertEqual(inst.status(), .notConnected)
     }
@@ -157,6 +173,7 @@ final class HookInstallerTests: XCTestCase {
             if let content { try write(content) }
             XCTAssertThrowsError(try inst.install(hookSource: hookSource), name)
             XCTAssertFalse(FileManager.default.fileExists(atPath: inst.hookFile.path), "\(name): hook not copied")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: inst.answerFile.path), "\(name): answer hook not copied")
             XCTAssertEqual(backups(), 0, "\(name): no backup")
             if let content { XCTAssertEqual(try read(), content, "\(name): unchanged") }
             else { XCTAssertFalse(FileManager.default.fileExists(atPath: settings.path), "\(name): not created") }
@@ -166,8 +183,43 @@ final class HookInstallerTests: XCTestCase {
     func testUpgradeAddsOnlyMissingEvents() throws {
         try write(#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "\"/old/bin/island-hook\"", "timeout": 2}]}]}}"#)
         let r = try inst.install(hookSource: hookSource)
-        XCTAssertEqual(r.events.count, 9)
+        XCTAssertEqual(r.events.count, 10, "9 missing events + the answer hook")
         XCTAssertFalse(r.events.contains("Stop"))
+    }
+
+    func testAnswerHookEntry() throws {
+        try write(#"{"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]}}"#)
+        try inst.install(hookSource: hookSource)
+        let groups = try OJSON.parse(try read())["hooks"]?["PermissionRequest"]?.items ?? []
+        // Theirs first, then the status hook ("*"), then the answer hook (AskUserQuestion only, 600 s).
+        XCTAssertEqual(groups.map { $0["matcher"]?.stringValue }, ["Bash", "*", "AskUserQuestion"])
+        let h = groups[2]["hooks"]?.items?.first
+        XCTAssertEqual(h?["type"]?.stringValue, "command")
+        XCTAssertEqual(h?["command"]?.stringValue, inst.answerCommand)
+        XCTAssertTrue(inst.answerCommand.hasSuffix(#"/bin/island-answer""#))
+        if case .number(let n)? = h?["timeout"] { XCTAssertEqual(n, "600") } else { XCTFail("timeout") }
+        // An old install that has the status hooks only gets just the answer hook on repair.
+        var v = try OJSON.parse(try read())
+        var hooks = v["hooks"]!
+        hooks.set("PermissionRequest", .array(Array(groups.prefix(2))))
+        v.set("hooks", hooks)
+        try write(v.dumps(indent: 2))
+        XCTAssertEqual(inst.status(), .partial(wired: 10))
+        let r = try inst.install(hookSource: hookSource)
+        XCTAssertEqual(r.events, ["answers (PermissionRequest AskUserQuestion)"])
+        XCTAssertEqual(inst.status(), .connected)
+        try inst.uninstall()
+        XCTAssertFalse(try read().contains("island-answer"))
+        XCTAssertTrue(try read().contains("mine.sh"))
+    }
+
+    func testInstallRefusesWithoutTheAnswerHook() throws {
+        try write("{}")
+        try FileManager.default.removeItem(at: answerSource)
+        XCTAssertThrowsError(try inst.install(hookSource: hookSource))
+        XCTAssertEqual(try read(), "{}")
+        XCTAssertEqual(backups(), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inst.hookFile.path))
     }
 
     func testRefreshHookOnlyWhenStale() throws {
@@ -177,6 +229,9 @@ final class HookInstallerTests: XCTestCase {
         try Data("#!/bin/sh\n# v2\nexit 0\n".utf8).write(to: hookSource)
         XCTAssertTrue(inst.refreshHookIfStale(hookSource: hookSource))
         XCTAssertEqual(try Data(contentsOf: inst.hookFile), try Data(contentsOf: hookSource))
+        try Data("#!/bin/sh\n# answer v2\nexit 0\n".utf8).write(to: answerSource)
+        XCTAssertTrue(inst.refreshHookIfStale(hookSource: hookSource))
+        XCTAssertEqual(try Data(contentsOf: inst.answerFile), try Data(contentsOf: answerSource))
     }
 
     func testStyleDetection() {

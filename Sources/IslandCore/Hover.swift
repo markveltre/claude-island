@@ -177,7 +177,7 @@ public enum StatusDots {
         let done = sessions.filter { $0.state == .done }.count
         if needs > 0 { parts.append("\(needs) need\(needs == 1 ? "s" : "") you") }
         if working > 0 { parts.append("\(working) working") }
-        if done > 0 { parts.append("\(done) done") }
+        if done > 0 { parts.append("\(done) finished") }
         let lists = sessions.filter { $0.progress.hasCurrent && $0.state != .done }
             .map { "\($0.displayName) \($0.progress.turnDone) of \($0.progress.turnTotal) steps" }
         return parts.joined(separator: ", ") + (lists.isEmpty ? "" : "; " + lists.joined(separator: ", "))

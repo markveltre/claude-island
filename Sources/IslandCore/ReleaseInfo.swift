@@ -47,7 +47,7 @@ public enum OnboardingPage: String, CaseIterable, Sendable {
         case .connect: "Connect to Claude Code"
         case .reading: "Reading the island"
         case .opening: "Opening it"
-        case .quickKey: "The quick key"
+        case .quickKey: "When Claude needs you"
         case .tidy: "Tidy and quiet"
         case .wardrobe: "Make him yours"
         case .done: "You're all set"

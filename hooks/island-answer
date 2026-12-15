@@ -1,0 +1,85 @@
+#!/bin/sh
+# Claude Island answer bridge: lets the island answer Claude's multiple-choice questions.
+# Wired ONLY to PermissionRequest with matcher "AskUserQuestion" (timeout 600 s) by the installer.
+#
+# Why PermissionRequest (not PreToolUse): Claude Code 2.1.x runs PermissionRequest hooks AT THE SAME
+# TIME as its own question card (desktop app / SDK host). Whichever answers first wins: if the island
+# answers, Claude Code withdraws its card; if the owner answers in the chat, Claude goes on and this
+# hook is simply left waiting (it notices and exits, see below). A PreToolUse hook would instead hold
+# the chat's question back until the hook finished. See DECISIONS.md "Answer from the island".
+#
+# Contract (never break these):
+#   * always exits 0; never prints anything except one complete answer the app wrote (JSON it built
+#     and wrote atomically), so Claude Code never sees partial or invalid output
+#   * app not running -> exits at once, printing nothing (Claude Code shows its own question as usual)
+#   * no network; bounded disk (one request file <= 1 MiB, at most 20 waiting) and memory (none held)
+#
+# Protocol (files in <support>/requests, all written atomically with a temp file + mv):
+#   q-<claude pid>-<hook pid>.json         this hook's stdin (the PermissionRequest payload)
+#   q-<claude pid>-<hook pid>.answer       written by the app: the exact hook output to print
+#   The app withdraws a request (answered in the chat, Claude moved on) by deleting the .json file;
+#   the hook deletes its own files when it ends for any reason.
+# Gives up quietly (prints nothing, exit 0) on: withdrawal, the app quitting, ~570 s passing (by the clock), or a
+# signal from Claude Code (its own timeout, the user pressing Stop / Esc).
+exec 2>/dev/null
+
+DIR="${CLAUDE_ISLAND_SUPPORT:-$HOME/Library/Application Support/ClaudeIsland}"
+REQ="$DIR/requests"
+MAX_BYTES=1048576
+MAX_WAITING=20
+WAIT_SECONDS="${CLAUDE_ISLAND_ANSWER_SECONDS:-570}"   # by the clock, well under the 600 s hook timeout
+case "$WAIT_SECONDS" in ''|*[!0-9]*) WAIT_SECONDS=570 ;; esac
+
+drain() { cat >/dev/null; exit 0; }
+
+# Is the app running? Same check as island-hook (pid file, alive, really Claude Island).
+[ -r "$DIR/app.pid" ] || drain
+read -r APP < "$DIR/app.pid" || drain
+case "$APP" in ''|*[!0-9]*) drain ;; esac
+kill -0 "$APP" 2>/dev/null || drain
+case "$(ps -p "$APP" -o comm= 2>/dev/null)" in
+  */ClaudeIsland|ClaudeIsland) ;;
+  *) drain ;;
+esac
+[ -d "$REQ" ] || drain
+set -- "$REQ"/q-*.json
+[ "$#" -ge "$MAX_WAITING" ] && drain
+
+ID="q-$PPID-$$"
+Q="$REQ/$ID.json"
+A="$REQ/$ID.answer"
+TMP="$REQ/.tmp.$$"
+head -c "$MAX_BYTES" > "$TMP" || { rm -f "$TMP"; drain; }
+cat >/dev/null
+[ -s "$TMP" ] || { rm -f "$TMP"; exit 0; }
+rm -f "$A"                                            # never print a stale answer for a new question
+mv -f "$TMP" "$Q" || { rm -f "$TMP"; exit 0; }
+
+finish() { rm -f "$Q" "$A"; exit 0; }
+trap finish TERM INT HUP
+
+answer() {   # print the app's answer if it is there and sane, then clean up
+  [ -f "$A" ] || return 1
+  size=$(wc -c < "$A" | tr -d ' ')
+  case "$size" in ''|*[!0-9]*) finish ;; esac
+  if [ "$size" -gt 0 ] && [ "$size" -le "$MAX_BYTES" ] && [ "$(head -c 1 "$A")" = "{" ]; then
+    cat "$A"
+  fi
+  finish
+}
+
+# A fixed end time, not a tick count: sleeps stretch under load (500 ticks once took 112 s).
+END=$(( $(date +%s) + WAIT_SECONDS ))
+i=0
+while :; do
+  answer
+  if [ ! -f "$Q" ]; then answer; finish; fi          # withdrawn (re-check: the answer may have just landed)
+  if [ $((i % 5)) -eq 0 ]; then                       # about once a second: app still there? time up?
+    kill -0 "$APP" 2>/dev/null || finish
+    [ "$(date +%s)" -lt "$END" ] || break
+  fi
+  sleep 0.2
+  i=$((i + 1))
+done
+answer
+finish

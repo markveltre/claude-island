@@ -3,7 +3,7 @@ import IslandCore
 
 private let orange = Color(red: 0.851, green: 0.467, blue: 0.341)
 /// One spring for every shape change (open, close, bulge in and out).
-private let spring = Animation.spring(response: 0.38, dampingFraction: 0.85)   // ~0.6% overshoot
+let spring = Animation.spring(response: 0.38, dampingFraction: 0.85)   // ~0.6% overshoot
 /// Content fades in once the shape is on its way, and out before it shrinks (no squished text).
 private let contentIn = AnyTransition.opacity.combined(with: .scale(scale: 0.97, anchor: .top))
     .animation(.easeOut(duration: 0.18).delay(0.1))
@@ -36,7 +36,7 @@ struct IslandRootView: View {
                     }
                 }
                 if model.mode == .bulge, let b = model.bulge {
-                    BulgeView(bulge: b)
+                    BulgeView(model: model, bulge: b)
                         .frame(width: L.shape.width, height: NotchGeometry.bulgeHeight)
                         .offset(x: L.shape.minX, y: L.strip.height)
                         .transition(content)
@@ -214,14 +214,18 @@ struct StatusDotsView: View {
 }
 
 struct BulgeView: View {
+    @ObservedObject var model: AppModel
     let bulge: Bulge
+    /// false only for offscreen renders (ImageRenderer can't draw the Core Animation loop).
+    var animating = true
     var body: some View {
         HStack(spacing: 10) {
-            PixelCritter(mood: Mood(bulge.state), animating: true, size: 34)
+            PixelCritter(mood: Mood(bulge.state), animating: animating, size: 34, worn: model.worn)   // same outfit as the wing
             VStack(alignment: .leading, spacing: 2) {
-                Text(bulge.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(bulge.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    .lineLimit(1).truncationMode(.tail)
                 Text(bulge.subtitle).font(.system(size: 11)).foregroundStyle(bulge.state == .needsYou ? orange : .green.opacity(0.9))
-                    .lineLimit(1)
+                    .lineLimit(1).truncationMode(RowText.isPathLike(bulge.subtitle) ? .middle : .tail)
             }
             Spacer(minLength: 0)
         }
@@ -255,13 +259,15 @@ struct ExpandedList: View {
                     .font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
                     .frame(height: 30)
             } else {
-                // One shared 1s clock for elapsed timers; it only exists while the list is open.
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                // One shared clock for elapsed timers; it only exists while the list is open, and only
+                // ticks every second while some row counts seconds (working / needs you).
+                TimelineView(.periodic(from: .now, by: model.sessions.contains(where: rowTicks) ? 1 : 30)) { ctx in
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 0) {
                             ForEach(model.sessions) { s in
-                                SessionRow(model: model, session: s, now: ctx.date,
-                                           estimate: model.estimate(for: s, now: ctx.date),
+                                let t = rowTicks(s) ? ctx.date : RowClock.drawTime(s, now: ctx.date)
+                                SessionRow(model: model, session: s, now: t,
+                                           estimate: model.estimate(for: s, now: t),
                                            animate: model.shouldAnimate(s))
                                     .accessibilityAddTraits(.isButton)
                                     .accessibilityAction { model.open(s) }
@@ -271,6 +277,8 @@ struct ExpandedList: View {
                         }
                         .padding(.bottom, 8)
                         .animation(spring, value: model.previewId)
+                        .animation(spring, value: model.answerPanelsHeight)
+                        .animation(spring, value: model.nestHeight)
                     }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("panel")) } action: { [model] in model.listViewport = $0 }
                     .onDisappear { [model] in model.listViewport = nil }
@@ -292,13 +300,19 @@ struct ExpandedList: View {
             }
         }
     }
+
+    /// A row whose clock (or a folded helper's) counts seconds.
+    private func rowTicks(_ s: Session) -> Bool {
+        RowClock.ticks(s) || (model.children[s.id] ?? []).contains(where: RowClock.ticks)
+    }
 }
 
 struct SessionRow: View {
     @ObservedObject var model: AppModel
     let session: Session
     let now: Date
-    let estimate: String?
+    /// Time left for the request (working rows only).
+    let estimate: TimeLeft?
     let animate: Bool
     @State private var dwell: DispatchWorkItem?
     @Environment(\.colorSchemeContrast) private var contrast
@@ -311,29 +325,43 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            PixelCritter(mood: Mood(session.state), animating: animate, size: 30)
+            // Same outfit as the wing Clawd. Hats draw above the sprite box; the row (vertically centred
+            // sprite, 64 pt) has room for them, so nothing is clipped and the row height is unchanged.
+            PixelCritter(mood: Mood(session.state), animating: animate, size: 30, worn: model.worn)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(session.displayName).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Text(session.displayName).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                        .lineLimit(1).truncationMode(.tail)
+                        .help(session.displayName)
                     StateTag(state: session.state)
                     Spacer(minLength: 4)
-                    Text(EstimateHistory.clock(now.timeIntervalSince(session.stepStartedAt)))
-                        .font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+                    if let c = RowClock.make(session, now: now) {
+                        Text(c.text)
+                            .font(.system(size: 11).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1).fixedSize()
+                            .accessibilityLabel(Text(c.spoken))
+                    }
                 }
-                Text("\(session.folderName) \u{00B7} \(detail)")
-                    .font(.system(size: 11)).foregroundStyle(.white.opacity(contrast == .increased ? 0.9 : 0.65)).lineLimit(1).truncationMode(.middle)
+                Text(detailLine)
+                    .font(.system(size: 11)).foregroundStyle(.white.opacity(contrast == .increased ? 0.9 : 0.65))
+                    .lineLimit(1).truncationMode(RowText.isPathLike(detail) ? .middle : .tail)
+                    .help(session.state == .working ? (session.toolDetail ?? "") : "")
                 HStack(spacing: 6) {
-                    if let label = session.progress.label {
+                    if session.progress.total > 0 {
                         MiniBar(fraction: Double(session.progress.done) / Double(max(session.progress.total, 1)))
                             .opacity(session.progress.hasCurrent ? 1 : 0.45)   // not this turn's (or turn over)
-                        Text(label).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                        Text(RowText.steps(done: session.progress.done, total: session.progress.total))
+                            .font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
                     }
                     Spacer(minLength: 0)
                     if let estimate {
-                        Text(estimate).font(.system(size: 10.5)).italic().foregroundStyle(.white.opacity(0.5))
+                        Text(estimate.text).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
+                            .fixedSize()
+                            .help("A guess from how long your requests in this folder usually take")
+                            .accessibilityLabel(Text(estimate.spoken))
                     }
                 }
-                .frame(height: session.progress.label == nil && estimate == nil ? 0 : 12)
+                .frame(height: session.progress.total == 0 && estimate == nil ? 0 : 12)
                 .clipped()
             }
             Image(systemName: previewing ? "text.bubble.fill" : "text.bubble")
@@ -356,6 +384,24 @@ struct SessionRow: View {
             if previewing { PreviewBlock(preview: model.previews[session.id], now: now).offset(y: IslandLayout.previewHeight).transition(.opacity.animation(.easeOut(duration: 0.18).delay(0.08))) }
         }
         .padding(.bottom, previewing ? IslandLayout.previewHeight : 0)
+        .overlay(alignment: .bottom) {
+            // Claude's question with its options as buttons (or "Sent" for a moment after answering).
+            if let r = model.answerRequest(for: session) {
+                AnswerPanel(model: model, request: r).offset(y: answerHeight)
+                    .transition(.opacity.animation(.easeOut(duration: 0.18).delay(0.08)))
+            } else if model.answerSent(for: session) {
+                AnswerSentLine().offset(y: answerHeight).transition(.opacity)
+            }
+        }
+        .padding(.bottom, answerHeight)
+        .overlay(alignment: .bottom) {
+            // Helper runs this session started (claude -p via Bash, …), folded into one line.
+            if let kids = model.children[session.id], !kids.isEmpty {
+                NestBlock(model: model, parent: session, kids: kids, now: now).offset(y: nestHeight)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, nestHeight)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(hover ? 0.08 : 0)).padding(.horizontal, 6))
         .overlay(alignment: .topLeading) {
             // Notification Center style: a small round ✕ on the hovered row removes it from the island.
@@ -401,10 +447,35 @@ struct SessionRow: View {
         .help(session.state == .needsYou ? "Open this session" : "Bring this session forward")
     }
 
+    private var nestHeight: CGFloat {
+        CGFloat(Nesting.height(children: model.children[session.id]?.count ?? 0, expanded: model.nestExpanded.contains(session.id)))
+    }
+
+    /// Height of the answer panel (or the "Sent" line) under this row.
+    private var answerHeight: CGFloat {
+        if let r = model.answerRequest(for: session), let q = r.questions[safe: model.answerDrafts[r.id]?.current ?? 0] {
+            return CGFloat(AnswerLayout.height(options: q.options.count, multiSelect: q.multiSelect))
+        }
+        return model.answerSent(for: session) ? CGFloat(AnswerLayout.sentHeight) : 0
+    }
+
+    /// "folder · detail", or just the detail when the title already names the folder.
+    private var detailLine: String {
+        RowText.detailLine(folder: RowText.showsFolder(title: session.displayName, folder: session.folderName) ? session.folderName : nil,
+                           detail: detail)
+    }
+
     private var detail: String {
+        let d = rawDetail
+        // "Finished" / "Idle" already say what the pill says: show something that adds, or nothing.
+        if d == RowText.state(session.state) || (session.state == .idle && d == "Ready") { return "" }
+        return d
+    }
+
+    private var rawDetail: String {
         if session.state == .needsYou, let r = session.attentionReason { return r }
         if let sum = model.summary(for: session) { return sum }
-        return session.stepLabel
+        return session.displayStep   // the plan item in progress, when this turn has a task list
     }
 }
 
@@ -437,11 +508,12 @@ struct PreviewBlock: View {
 struct StateTag: View {
     let state: SessionState
     var body: some View {
-        let (text, color): (String, Color) = switch state {
-        case .needsYou: ("Needs you", orange)
-        case .working: ("Working", .white.opacity(0.75))
-        case .done: ("Done", .green)
-        case .idle: ("Idle", .white.opacity(0.4))
+        let text = RowText.state(state)
+        let color: Color = switch state {
+        case .needsYou: orange
+        case .working: .white.opacity(0.75)
+        case .done: .green
+        case .idle: .white.opacity(0.4)
         }
         Text(text)
             .font(.system(size: 9.5, weight: .bold))

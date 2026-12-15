@@ -22,6 +22,7 @@ public enum BackgroundTasks {
         var labels: [String: String] = [:]          // tool_use id -> plain label
         var open: [(id: String, label: String)] = []
         var closed = Set<String>()
+        var oldLabels: [String: String] = [:]       // task id -> label of its first launch
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
@@ -59,11 +60,24 @@ public enum BackgroundTasks {
                         .map { $0.trimmingCharacters(in: .whitespaces) }
                     labels[id] = (desc?.isEmpty == false ? desc : nil) ?? ((b["name"] as? String) == "Bash" ? "A command" : "A helper")
                 case "tool_result":
+                    let body = Self.text(b["content"])
+                    // TaskStop / KillShell: the task was stopped and may never send its own report.
+                    if let id = stoppedId(body) { closed.insert(id); continue }
                     if let at, now.timeIntervalSince(at) > maxAge { continue }
-                    guard let taskId = launchedId(Self.text(b["content"])) else { continue }
-                    let label = (b["tool_use_id"] as? String).flatMap { labels[$0] } ?? "A helper"
-                    open.removeAll { $0.id == taskId }
-                    open.append((taskId, label))
+                    if let taskId = launchedId(body) {
+                        let label = (b["tool_use_id"] as? String).flatMap { labels[$0] } ?? "A helper"
+                        open.removeAll { $0.id == taskId }
+                        open.append((taskId, label))
+                        oldLabels[taskId] = oldLabels[taskId] ?? label
+                    } else if let taskId = resumedId(body) {
+                        // SendMessage woke a helper up again (or queued work for it): it is running
+                        // again even if it had reported back before, and it will report again.
+                        let label = open.first { $0.id == taskId }?.label ?? oldLabels[taskId]
+                            ?? (b["tool_use_id"] as? String).flatMap { labels[$0] } ?? "A helper"
+                        closed.remove(taskId)
+                        open.removeAll { $0.id == taskId }
+                        open.append((taskId, label))
+                    }
                 default: continue
                 }
             }
@@ -91,6 +105,22 @@ public enum BackgroundTasks {
         if let id = after("running in background with ID: ", in: text) { return id }
         if let id = after("moved to the background (ID: ", in: text) { return id }
         return nil
+    }
+
+    /// The helper id in a SendMessage result that (re)started it: `"resumedAgentId":"<id>"` (it had
+    /// finished and was resumed) or "Message queued for delivery to <id>" (it gets more work), or nil.
+    static func resumedId(_ text: String) -> String? {
+        if let r = text.range(of: "\"resumedAgentId\"") {
+            let rest = text[r.upperBound...].drop { $0 == " " || $0 == ":" || $0 == "\"" }
+            let id = rest.prefix { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+            if !id.isEmpty { return String(id) }
+        }
+        return after("Message queued for delivery to ", in: text)
+    }
+
+    /// The task id in a TaskStop / KillShell result ("Successfully stopped task: <id> (...)"), or nil.
+    static func stoppedId(_ text: String) -> String? {
+        after("Successfully stopped task: ", in: text)
     }
 
     private static func after(_ marker: String, in text: String) -> String? {

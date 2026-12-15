@@ -54,6 +54,8 @@ struct IslandLayout: Equatable {
     static let footerHeight: CGFloat = 20
     /// Extra height of a hovered row showing what Claude last said (up to 4 lines + "x min ago").
     static let previewHeight: CGFloat = 80
+    /// Most extra height for a preview plus answer panels (two full panels); beyond that the list scrolls.
+    static let maxExtra: CGFloat = max(previewHeight, 2 * CGFloat(AnswerLayout.maxHeight))
 
     /// Rows (at most 6 visible, then it scrolls) + bottom padding + the shortcut footer.
     static func listHeight(rows: Int) -> CGFloat {
@@ -61,7 +63,7 @@ struct IslandLayout: Equatable {
     }
 
     static func make(geo g: NotchGeometry, mode: IslandMode, rows: Int, hasSessions: Bool, wings: WingLayout,
-                     preview: Bool = false) -> IslandLayout {
+                     preview: Bool = false, answers: CGFloat = 0) -> IslandLayout {
         var L = IslandLayout()
         L.wings = wings
         L.showTop = hasSessions
@@ -69,7 +71,7 @@ struct IslandLayout: Equatable {
         // Fixed panel: widest state + overshoot room, tallest state + overshoot room.
         let maxStrip = g.notchWidth + 2 * (WingLayout.maxRight + 8)
         let w = max(NotchGeometry.expandedWidth, NotchGeometry.bulgeWidth, maxStrip + 40) + 2 * overshoot
-        let h = g.height + 34 + listHeight(rows: 6) + previewHeight + overshoot
+        let h = g.height + 34 + listHeight(rows: 6) + maxExtra + overshoot
         L.window = NSRect(x: (g.screenFrame.midX - w / 2).rounded(), y: g.screenFrame.maxY - h, width: w, height: h)
         let mid = g.screenFrame.midX - L.window.minX          // notch centre, panel-local
         let notchMinX = mid - g.notchWidth / 2
@@ -95,7 +97,7 @@ struct IslandLayout: Equatable {
             L.radius = 20
         case .expanded:
             let ew = hasSessions ? max(NotchGeometry.expandedWidth, L.strip.width + 40) : max(emptyWidth, L.strip.width + 40)
-            let extra = preview && hasSessions ? previewHeight : 0
+            let extra = hasSessions ? min((preview ? previewHeight : 0) + answers, maxExtra) : 0
             L.shape = CGRect(x: mid - ew / 2, y: 0, width: ew, height: g.height + (hasSessions ? 34 : 0) + listHeight(rows: rows) + extra)
             L.radius = hasSessions ? 22 : 14
         }
@@ -240,6 +242,8 @@ final class IslandController {
     private var hitShape: CGRect = .zero
     private var hitSettle: DispatchWorkItem?
     private var scheduledDeadline: Date?
+    /// The front app when the owner clicked the island open (nil = not opened by a click): 1-4 keys.
+    private var keysFront: pid_t?
 
     init(model: AppModel) {
         self.model = model
@@ -254,7 +258,8 @@ final class IslandController {
         model.onSessionsChange = { [weak self] in self?.relayout(); self?.remeasure() }
         model.onClick = { [weak self] in self?.click() }
         model.onPreviewChange = { [weak self] in self?.relayout() }
-        model.onQuickToggle = { [weak self] in guard let self else { return }; self.apply(self.hover.toggle()) }
+        model.onAnswersChange = { [weak self] in self?.relayout(); self?.updateAnswerKeys() }
+        model.onQuickToggle = { [weak self] in guard let self else { return }; self.keysFront = nil; self.apply(self.hover.toggle()); self.updateAnswerKeys() }
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.geometry = NotchGeometry.current(); self?.relayout(); self?.remeasure() }
@@ -262,7 +267,7 @@ final class IslandController {
         // Menus / status items change when apps switch; re-measure then.
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.remeasure() }
+                MainActor.assumeIsolated { self?.remeasure(); self?.updateAnswerKeys() }   // app switch: 1-4 go back
             })
         // Entering or leaving a full-screen space changes the menu bar without an app switch (Esc out of a
         // full-screen video); the slowed full-screen poll would take up to ~20 s to notice, so re-measure now.
@@ -289,7 +294,8 @@ final class IslandController {
     /// The panel frame only changes when the screen geometry does.
     func relayout() {
         let L = IslandLayout.make(geo: geometry, mode: model.mode, rows: model.sessions.count,
-                                  hasSessions: !model.sessions.isEmpty, wings: wings, preview: model.previewId != nil)
+                                  hasSessions: !model.sessions.isEmpty, wings: wings, preview: model.previewId != nil,
+                                  answers: CGFloat(model.answerPanelsHeight + model.nestHeight))
         if L.shape != model.layout.shape {
             let old = model.layout.shape
             let mid = old.intersection(L.shape)
@@ -477,7 +483,11 @@ final class IslandController {
         hoverTimer = t
     }
 
-    private func click() { apply(hover.click()) }
+    private func click() {
+        apply(hover.click())
+        keysFront = hover.pinned && model.mode == .expanded ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        updateAnswerKeys()
+    }
 
     private func outsideClick() {
         // Global monitor: the click went to another app, so it was outside the island.
@@ -488,10 +498,37 @@ final class IslandController {
         // Keep the hover machine in step with mode changes made elsewhere (row opened, status menu,
         // scripted expand): anything else than expanded closes it; an outside expand counts as pinned.
         if m != .expanded, hover.isOpen { _ = hover.dismiss() }
-        if m != .expanded { model.pointerMoved(nil) }
+        if m != .expanded { model.pointerMoved(nil); keysFront = nil }
         if m == .expanded, !hover.isOpen { _ = hover.click() }
         scheduleHoverTimer()
         relayout()
+        updateAnswerKeys()
+    }
+
+    // MARK: 1-4 keys
+
+    /// Plain 1-4 hot keys pick an answer, registered ONLY while the list is open because the owner clicked
+    /// the island (not hover, not the quick key), the app in front is still the one from that click, and a
+    /// question with buttons is showing (AnswerKeys.active); released the moment any of that stops (an app
+    /// switch included), so the digits go to other apps otherwise. Carbon hot keys need no permission.
+    private lazy var answerKeys: [HotKey] = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4].enumerated().map { i, code in
+        let k = HotKey(keyCode: code, modifiers: 0, id: 20 + UInt32(i))
+        k.onPress = { [weak self] in
+            guard let self, let r = self.model.keyboardAnswerTarget else { return }
+            IslandLog.write("answer key \(i + 1) request=\(r.id)")
+            self.model.pickAnswer(r.id, i)
+        }
+        return k
+    }
+
+    func updateAnswerKeys() {
+        let target = model.keyboardAnswerTarget
+        let count = target.flatMap { r in r.questions[safe: model.answerDrafts[r.id]?.current ?? 0]?.options.count } ?? 0
+        if !hover.pinned { keysFront = nil }   // hover-open, or toggled by the quick key: needs a new click
+        let on = AnswerKeys.active(expanded: model.mode == .expanded, pinned: hover.pinned, clickedOpen: keysFront != nil,
+                                   frontAtClick: keysFront, frontNow: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        let want = on ? count : 0
+        for (i, k) in answerKeys.enumerated() { k.isEnabled = i < want }
     }
 }
 

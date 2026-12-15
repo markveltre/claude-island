@@ -17,10 +17,10 @@ public struct HelloDay: Codable, Equatable, Sendable {
     }
 
     /// The wave is a silent one-second animation, so unlike alerts it is NOT held back while Claude
-    /// is frontmost; mute, Focus, full screen and Reduce Motion still stop it, and so does an island
+    /// is frontmost (full-screen Claude included); mute, Focus, other full-screen apps and Reduce Motion still stop it, and so does an island
     /// the user can't see (expanded list covers the wing, no sessions, or panel hidden).
     public static func allowed(_ ctx: AlertContext, muted: Bool, reduceMotion: Bool, wingVisible: Bool) -> Bool {
-        wingVisible && !muted && !reduceMotion && !ctx.focusOn && !ctx.fullScreen
+        wingVisible && !muted && !reduceMotion && !ctx.focusOn && !ctx.quietFullScreen
     }
 }
 
@@ -31,6 +31,7 @@ public enum ClickRoute: Equatable, Sendable {
     case clearRow(String)       // the hovered row's ✕
     case clear                  // header Clear / Clear All?
     case open(String)           // a row
+    case button(String)         // an answer button under a needs-you row ("<request id>|<index>" / "|send")
     case toggle                 // anywhere else in the shape (pin / close, as a click always did)
 }
 
@@ -51,10 +52,18 @@ public struct ClickLayout: Sendable {
     public var clearFrame: CGRect?
     /// Controls that handle their own clicks (the "…" and Mute menus).
     public var passThrough: [CGRect]
+    /// Answer buttons by key (answer panels under needs-you rows).
+    public var buttons: [String: CGRect]
     public init(expanded: Bool, shape: CGRect, viewport: CGRect?, rows: [Row],
-                clearFrame: CGRect?, passThrough: [CGRect]) {
+                clearFrame: CGRect?, passThrough: [CGRect], buttons: [String: CGRect] = [:]) {
         self.expanded = expanded; self.shape = shape; self.viewport = viewport; self.rows = rows
-        self.clearFrame = clearFrame; self.passThrough = passThrough
+        self.clearFrame = clearFrame; self.passThrough = passThrough; self.buttons = buttons
+    }
+
+    /// The answer button under a point (its visible part only; buttons never overlap).
+    public func button(at p: CGPoint) -> String? {
+        guard expanded else { return nil }
+        return buttons.first { visible($0.value)?.contains(p) == true }?.key
     }
 
     /// The row ✕ hit area (drawn 16 pt at the row's top-left; a little slack).
@@ -104,6 +113,7 @@ public struct ClickLayout: Sendable {
         if let clearFrame, clearFrame.insetBy(dx: -3, dy: -4).contains(p) { return .clear }
         // Decided by the click point, not by stale hover state (a missed move made a ✕ click open the row).
         if let r = closeTarget(p), Self.hasClose(r.state) { return .clearRow(r.id) }
+        if let b = button(at: p) { return .button(b) }
         if let r = row(at: p) { return .open(r.id) }
         return .toggle
     }

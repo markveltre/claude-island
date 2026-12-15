@@ -289,15 +289,15 @@ enum TourText {
         case .howItWorks:
             "Each Claude Code session reports its status through small hooks. Without them, Claude Island reads Claude's own logs instead. Everything stays on this Mac."
         case .connect:
-            "Adds 10 small status hooks to ~/.claude/settings.json. Your file is backed up first, nothing else in it changes, and you can remove them anytime from the menu."
+            "Adds 10 small status hooks to ~/.claude/settings.json, plus one that lets you answer Claude's questions from the island. Your file is backed up first, nothing else in it changes, and you can remove them anytime from the menu."
         case .reading:
-            "One dot per session: orange is working (the pie fills as its task list moves), amber needs you, green is done, gray is idle. \"+N\" means more sessions. Clawd's mood follows the busiest one."
+            "One dot per session: orange is working (the pie fills as its task list moves), amber needs you, green is finished, gray is idle. In the list, each row says how long Claude has been at it and roughly how long is left, or how long it took."
         case .opening:
-            "Hover near the notch to open the list, click to keep it open. Click a row to jump to that session; rest on a row's speech-bubble icon to read Claude's last message."
+            "Hover near the notch to open the list, click to keep it open. Click a row to jump to that session; rest on a row's speech-bubble icon to read Claude's last message. Helper runs that a session starts on its own fold into one line under its row."
         case .quickKey:
-            "Press \(QuickKey.display) from anywhere to jump straight to the next session that needs you."
+            "When Claude asks you to choose, its choices show right on the island: click one and Claude carries on, just as if you'd answered in the chat. Press \(QuickKey.display) from anywhere to jump to the next session that needs you."
         case .tidy:
-            "Clear finished chats with the \u{2715} on a row or Clear (the sessions keep running). Mute for an hour or until tomorrow. The island stays quiet in Focus, in full screen and while you're in Claude."
+            "Clear finished chats with the \u{2715} on a row or Clear (the sessions keep running). Mute for an hour or until tomorrow. The island holds alerts in Focus and while another app is full screen; it still pops up over Claude, even full screen."
         case .wardrobe:
             "Dress Clawd up in the Wardrobe. Seasonal outfits switch on by themselves, new items unlock as you finish work, and keep an eye out for rare surprises (backflip!)."
         case .done:
@@ -312,7 +312,7 @@ enum TourText {
         case .connect: "Claude Code's settings file gets 10 status hooks, with a backup."
         case .reading: "The four dot colours and Clawd's moods."
         case .opening: "The open session list with a pointer resting on a row's preview icon and its preview."
-        case .quickKey: "The keys Control, Option and Space."
+        case .quickKey: "A session asking which date library to use, with its choices as buttons on the island, and the keys Control, Option and Space."
         case .tidy: "A row's clear button, the Clear button and the Mute menu."
         case .wardrobe: "Clawd in a Santa hat with a coffee mug, and other hats."
         case .done: "The Claude Island menu bar menu."
@@ -477,7 +477,7 @@ struct MiniRow: View {
     let folder: String
     let detail: String
     let state: SessionState
-    var time = "0:12"
+    var time = "12s"
     var progress: Double?
     var animate = false
     var highlighted = false
@@ -492,11 +492,11 @@ struct MiniRow: View {
                     Spacer(minLength: 4)
                     Text(time).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.white.opacity(0.5))
                 }
-                Text("\(folder) \u{00B7} \(detail)").font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                Text(RowText.detailLine(folder: folder, detail: detail)).font(.system(size: 10.5)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                 if let progress {
                     HStack(spacing: 6) {
                         MiniBar(fraction: progress)
-                        Text("\(Int(progress * 6)) of 6").font(.system(size: 10).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                        Text(RowText.steps(done: Int(progress * 6), total: 6)).font(.system(size: 10).monospacedDigit()).foregroundStyle(.white.opacity(0.6))
                     }
                 }
             }
@@ -631,7 +631,7 @@ struct ReadingVisual: View {
             HStack(alignment: .top, spacing: 22) {
                 legend(Dot(color: StatusDotsView.working, fraction: 0.35, size: 12), "Working", .working)
                 legend(Dot(color: StatusDotsView.needsYou, size: 12), "Needs you", .waving)
-                legend(Dot(color: StatusDotsView.done, size: 12), "Done", .hop)
+                legend(Dot(color: StatusDotsView.done, size: 12), "Finished", .hop)
                 legend(Dot(color: .white.opacity(0.3), size: 12), "Idle", .sleepy)
             }
             Spacer(minLength: 0)
@@ -652,8 +652,8 @@ struct OpeningVisual: View {
         VStack(spacing: 0) {
             MiniPanel(width: 360) {
                 VStack(spacing: 0) {
-                    MiniRow(title: "Add a dark mode toggle", folder: "web-app", detail: "Running: npm test", state: .working, time: "0:11", progress: 0.34, animate: animate)
-                    MiniRow(title: "Fix the broken links", folder: "docs-site", detail: "Finished", state: .done, time: "0:09", highlighted: true)
+                    MiniRow(title: "Add a dark mode toggle", folder: "web-app", detail: "Running: npm test", state: .working, time: "4m 10s", progress: 0.34, animate: animate)
+                    MiniRow(title: "Fix the broken links", folder: "docs-site", detail: "", state: .done, time: "took 2m 9s", highlighted: true)
                         .overlay(alignment: .topTrailing) {
                             Image(systemName: "cursorarrow").font(.system(size: 16)).foregroundStyle(.white)
                                 .shadow(radius: 2).offset(x: -110, y: 18)
@@ -674,14 +674,32 @@ struct QuickKeyVisual: View {
     var body: some View {
         VStack(spacing: 22) {
             MiniPanel(width: 330) {
-                MiniRow(title: "Migrate the users table", folder: "api-server", detail: "Wants permission: Bash", state: .needsYou, time: "0:10", animate: animate)
-                    .padding(.bottom, 6)
+                MiniRow(title: "Add a booking calendar", folder: "booking", detail: "Has a question for you", state: .needsYou, time: "waiting 10s", animate: animate)
+                HStack(spacing: 6) {
+                    choice(1, "date-fns", star: true)
+                    choice(2, "Day.js")
+                }
+                .padding(.leading, 48).padding(.trailing, 12).padding(.bottom, 10)
             }
             HStack(spacing: 8) {
                 Keycap("\u{2303}", "control"); Keycap("\u{2325}", "option"); Keycap("Space", nil, wide: true)
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func choice(_ n: Int, _ label: String, star: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Text("\(n)").font(.system(size: 8, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.55))
+                .frame(width: 13, height: 13).background(Circle().fill(Color.white.opacity(0.1)))
+            Text(label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white)
+            if star { Image(systemName: "star.fill").font(.system(size: 7)).foregroundStyle(Color(red: 0.851, green: 0.467, blue: 0.341)) }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 7)
+        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.11)))
     }
 
     struct Keycap: View {
@@ -715,7 +733,7 @@ struct TidyVisual: View {
                             .padding(.horizontal, 8).frame(height: 18).background(Capsule().fill(Color.white.opacity(0.13)))
                     }
                     .padding(.horizontal, 14).frame(height: 26)
-                    MiniRow(title: "Fix the flaky test", folder: "api-server", detail: "Finished", state: .done, time: "0:07", highlighted: true)
+                    MiniRow(title: "Fix the flaky test", folder: "api-server", detail: "", state: .done, time: "took 1m 7s", highlighted: true)
                         .overlay(alignment: .topLeading) {
                             Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(.white.opacity(0.9))
                                 .frame(width: 15, height: 15).background(Circle().fill(Color(white: 0.26))).offset(x: 2)
@@ -732,7 +750,6 @@ struct TidyVisual: View {
             HStack(spacing: 18) {
                 quiet("moon.fill", "Focus")
                 quiet("arrow.up.left.and.arrow.down.right", "Full screen")
-                quiet("bubble.left.fill", "In Claude")
                 quiet("bell.slash.fill", "Muted")
             }
             Spacer(minLength: 0)

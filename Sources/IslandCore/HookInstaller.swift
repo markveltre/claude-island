@@ -16,13 +16,26 @@ public struct HookInstaller: Sendable {
                                 "Notification", "PermissionRequest", "Stop", "SubagentStop", "SessionEnd"]
     public static let toolEvents: Set<String> = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest"]
     public static let timeoutSeconds = 2
+    /// The answer hook (hooks/island-answer): one PermissionRequest entry for AskUserQuestion only. It
+    /// waits for the owner to click an answer on the island, so its timeout is long; it gives up by itself
+    /// at ~590 s and whenever the question is answered in the chat (see DECISIONS.md).
+    public static let answerMarker = "/bin/island-answer\""
+    public static let answerEvent = "PermissionRequest"
+    public static let answerMatcher = "AskUserQuestion"
+    public static let answerTimeoutSeconds = 600
 
     public let settings: URL
     public let support: URL
     public var hookFile: URL { support.appendingPathComponent("bin/island-hook") }
+    public var answerFile: URL { support.appendingPathComponent("bin/island-answer") }
     public var manifest: URL { support.appendingPathComponent("install-manifest.json") }
     /// The command string written into settings.json (quoted: the path contains "Application Support").
     public var command: String { "\"\(hookFile.path)\"" }
+    public var answerCommand: String { "\"\(answerFile.path)\"" }
+    /// The answer hook ships next to the status hook (repo `hooks/`, app bundle Resources).
+    public static func answerSource(for hookSource: URL) -> URL {
+        hookSource.deletingLastPathComponent().appendingPathComponent("island-answer")
+    }
 
     public init(settings: URL, support: URL) {
         self.settings = settings
@@ -36,7 +49,7 @@ public struct HookInstaller: Sendable {
     // MARK: status
 
     public enum Status: Equatable, Sendable {
-        /// All events wired and the hook file is in place.
+        /// All events wired, the answer hook wired, and both hook files in place.
         case connected
         /// Some of ours are present (older install, or the hook file is missing): Connect repairs it.
         case partial(wired: Int)
@@ -54,8 +67,13 @@ public struct HookInstaller: Sendable {
     public static func wiredEvents(in settings: OJSON) -> Set<String> {
         guard let hooks = settings["hooks"]?.members else { return [] }
         var found = Set<String>()
-        for m in hooks where (m.value.items ?? []).contains(where: { groupHasOurs($0) }) { found.insert(m.key) }
+        for m in hooks where (m.value.items ?? []).contains(where: { groupHas($0, marker) }) { found.insert(m.key) }
         return found
+    }
+
+    /// The answer hook's entry is present (PermissionRequest).
+    public static func answerWired(in settings: OJSON) -> Bool {
+        (settings["hooks"]?[answerEvent]?.items ?? []).contains { groupHas($0, answerMarker) }
     }
 
     /// Status from the settings text alone (`hookFilePresent` is checked separately on disk).
@@ -67,15 +85,17 @@ public struct HookInstaller: Sendable {
             return .unavailable("Claude Code's settings file isn't valid JSON, so Claude Island won't touch it.")
         }
         let wired = wiredEvents(in: json).intersection(events).count
-        if wired == 0 { return .notConnected }
-        if wired == events.count && hookFilePresent { return .connected }
+        let answer = answerWired(in: json)
+        if wired == 0 && !answer { return .notConnected }
+        if wired == events.count && answer && hookFilePresent { return .connected }
         return .partial(wired: wired)
     }
 
     public func status() -> Status {
         let fm = FileManager.default
         let text = fm.fileExists(atPath: settings.path) ? (try? String(contentsOf: settings, encoding: .utf8)) ?? "\u{0}" : nil
-        return Self.status(settingsText: text, hookFilePresent: fm.isExecutableFile(atPath: hookFile.path))
+        return Self.status(settingsText: text, hookFilePresent: fm.isExecutableFile(atPath: hookFile.path)
+                           && fm.isExecutableFile(atPath: answerFile.path))
     }
 
     // MARK: check
@@ -114,19 +134,26 @@ public struct HookInstaller: Sendable {
         public var message: String
     }
 
-    /// Copies the hook script into place, backs settings.json up, adds our missing entries, verifies.
-    /// Idempotent: a second run adds nothing (it still makes a backup, like the script).
+    /// Copies the hook scripts into place, backs settings.json up, adds our missing entries, verifies.
+    /// Idempotent: a second run adds nothing, and with nothing to add it writes neither the settings
+    /// file nor a backup (like the script).
+    /// The answer hook is read from `island-answer` next to `hookSource`.
     @discardableResult
     public func install(hookSource: URL) throws -> Result {
         let original = try check()   // refuse before touching anything (no hook copied, no backup)
         let fm = FileManager.default
-        try fm.createDirectory(at: hookFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         let hookData = try Data(contentsOf: hookSource)
-        try hookData.write(to: hookFile, options: .atomic)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hookFile.path)
+        guard let answerData = try? Data(contentsOf: Self.answerSource(for: hookSource)) else {
+            throw Refused(description: "island-answer is missing next to \(hookSource.path). Nothing changed.")
+        }
+        try fm.createDirectory(at: hookFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for (data, file) in [(hookData, hookFile), (answerData, answerFile)] {
+            try data.write(to: file, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
 
-        let dest = try backup()
         var s = try OJSON.parse(original)
+        let hadManifest = (try? loadManifest()) != nil
         var man: OJSON = (try? loadManifest()) ?? .object([.init("created_hooks_key", .bool(false)), .init("created_events", .array([]))])
         if !man.has("original_text") { man.set("original_text", .string(original)) }
         if !s.has("hooks") {
@@ -142,7 +169,7 @@ public struct HookInstaller: Sendable {
                 groups = []
                 if !createdEvents.contains(where: { $0.stringValue == ev }) { createdEvents.append(.string(ev)) }
             }
-            if groups!.contains(where: { Self.groupHasOurs($0) }) {
+            if groups!.contains(where: { Self.groupHas($0, Self.marker) }) {
                 hooks.set(ev, .array(groups!))
                 continue
             }
@@ -156,8 +183,26 @@ public struct HookInstaller: Sendable {
             hooks.set(ev, .array(groups!))
             added.append(ev)
         }
-        s.set("hooks", hooks)
+        // The answer hook: its own PermissionRequest group (that list exists by now: the loop above).
+        var permission = hooks[Self.answerEvent]?.items ?? []
+        if !permission.contains(where: { Self.groupHas($0, Self.answerMarker) }) {
+            permission.append(.object([
+                .init("matcher", .string(Self.answerMatcher)),
+                .init("hooks", .array([.object([
+                    .init("type", .string("command")), .init("command", .string(answerCommand)),
+                    .init("timeout", .number(String(Self.answerTimeoutSeconds))),
+                ])])),
+            ]))
+            hooks.set(Self.answerEvent, .array(permission))
+            added.append("answers (\(Self.answerEvent) \(Self.answerMatcher))")
+        }
         man.set("created_events", .array(createdEvents))
+        if added.isEmpty {   // already installed: leave settings.json (and its backups) alone
+            if !hadManifest { try save(man, to: manifest, styleFrom: "") }
+            return Result(backup: nil, events: [], message: "added hooks for: nothing (already installed)")
+        }
+        s.set("hooks", hooks)
+        let dest = try backup()
         try save(s, to: settings, styleFrom: original)
         try verify(dest)
         try save(man, to: manifest, styleFrom: "")
@@ -174,6 +219,7 @@ public struct HookInstaller: Sendable {
         let fm = FileManager.default
         func removeHookCopy() {   // like uninstall-hooks.sh: only once the settings side succeeded
             try? fm.removeItem(at: hookFile)
+            try? fm.removeItem(at: answerFile)
             let bin = hookFile.deletingLastPathComponent()
             if (try? fm.contentsOfDirectory(atPath: bin.path))?.isEmpty == true { try? fm.removeItem(at: bin) }
         }
@@ -228,27 +274,33 @@ public struct HookInstaller: Sendable {
         return Result(backup: dest, events: names, message: msg)
     }
 
-    /// After an app update the bundled hook may be newer than the installed copy: replace it (only
-    /// when connected, only when the bytes differ). Settings are not touched. True if it copied.
+    /// After an app update the bundled hooks may be newer than the installed copies: replace them (only
+    /// when connected, only when the bytes differ). Settings are not touched. True if it copied any.
     @discardableResult
     public func refreshHookIfStale(hookSource: URL) -> Bool {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: hookFile.path),
-              let want = try? Data(contentsOf: hookSource),
-              let have = try? Data(contentsOf: hookFile), want != have else { return false }
-        guard (try? want.write(to: hookFile, options: .atomic)) != nil else { return false }
-        try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hookFile.path)
-        return true
+        var copied = false
+        for (src, file) in [(hookSource, hookFile), (Self.answerSource(for: hookSource), answerFile)] {
+            guard fm.fileExists(atPath: file.path),
+                  let want = try? Data(contentsOf: src),
+                  let have = try? Data(contentsOf: file), want != have,
+                  (try? want.write(to: file, options: .atomic)) != nil else { continue }
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            copied = true
+        }
+        return copied
     }
 
     // MARK: helpers
 
+    /// Either of our hooks (status or answer): what uninstall removes.
     static func isOurs(_ hook: OJSON) -> Bool {
-        hook["command"]?.stringValue?.contains(marker) ?? false
+        guard let c = hook["command"]?.stringValue else { return false }
+        return c.contains(marker) || c.contains(answerMarker)
     }
 
-    static func groupHasOurs(_ group: OJSON) -> Bool {
-        (group["hooks"]?.items ?? []).contains(where: isOurs)
+    static func groupHas(_ group: OJSON, _ marker: String) -> Bool {
+        (group["hooks"]?.items ?? []).contains { $0["command"]?.stringValue?.contains(marker) ?? false }
     }
 
     private func loadManifest() throws -> OJSON? {

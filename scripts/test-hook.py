@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Black-box tests + timing for hooks/island-hook (the script Claude Code runs on every event).
+"""Black-box tests + timing for hooks/island-hook (the script Claude Code runs on every event),
+plus black-box tests for hooks/island-answer (the AskUserQuestion answer bridge).
 
 Everything happens in a scratch support dir; nothing under ~/Library or ~/.claude is touched.
 Scenarios (folded in from the round-1 audit probes):
@@ -10,12 +11,15 @@ Scenarios (folded in from the round-1 audit probes):
   9mb     : 9 MB payload                               -> first 8 MiB kept (app salvages the head)
   par50   : 50 hooks at once                           -> all exit 0 with no output, all 50 delivered
   binary / empty / no-newline / shell-metachar input   -> exit 0, no output, no side effects
+island-answer: app down / no requests dir / answered / withdrawn / app quits / timeout / SIGTERM /
+  bad answer file / too many waiting -> always exit 0; prints only a complete answer; cleans up.
 Usage: scripts/test-hook.py [runs]   (default 30 runs per timing row)
 """
 import os, subprocess, sys, time, statistics, tempfile, shutil, json, atexit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(ROOT, "hooks", "island-hook")
+ANSWER = os.path.join(ROOT, "hooks", "island-answer")
 RUNS = int(sys.argv[1]) if len(sys.argv) > 1 else 30
 fails = []
 
@@ -44,6 +48,7 @@ def make_support(alive, binary=None):
     d = tempfile.mkdtemp(prefix="island-hooktest-")
     TEMPS.append(d)
     os.makedirs(os.path.join(d, "spool"))
+    os.makedirs(os.path.join(d, "requests"))
     if alive:   # stands in for the app's pid
         p = subprocess.Popen([binary, "600"] if binary else [fake_app_binary()], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -151,6 +156,134 @@ for i in range(130):
 check(len(spooled(d)) == 100, f"spool capped at 100 files (got {len(spooled(d))})")
 p.kill(); p.wait(); shutil.rmtree(d)
 
+
+
+# ---- island-answer ----
+QUESTION = json.dumps({"session_id": "s1", "hook_event_name": "PermissionRequest", "tool_name": "AskUserQuestion",
+    "tool_input": {"questions": [{"question": "Which fruit?", "header": "Fruit", "multiSelect": False,
+                                  "options": [{"label": "Apple", "description": "a"}, {"label": "Pear", "description": "p"}]}]}}).encode()
+ANSWER_OUT = b'{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedInput": {"questions": [], "answers": {"Which fruit?": "Pear"}}}}}\n'
+
+def start_answer(support, data=QUESTION, seconds=None, argv=None, path=None):
+    env = {**os.environ, "CLAUDE_ISLAND_SUPPORT": support}
+    if seconds is not None: env["CLAUDE_ISLAND_ANSWER_SECONDS"] = str(seconds)
+    if path: env["PATH"] = path + ":" + env["PATH"]
+    pr = subprocess.Popen(argv or [ANSWER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    pr.stdin.write(data); pr.stdin.close()
+    return pr
+
+def requests(support):
+    return sorted(f for f in os.listdir(os.path.join(support, "requests")))
+
+def wait_request(support, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        q = [f for f in requests(support) if f.endswith(".json")]
+        if q: return q[0]
+        time.sleep(0.02)
+    return None
+
+def finish(pr, timeout=5):
+    t = time.perf_counter()
+    try: out, err = pr.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pr.kill(); out, err = pr.communicate(); return None, out, err, 99
+    return (time.perf_counter() - t) * 1000, out, err, pr.returncode
+
+def write_answer(support, q, data):
+    tmp = os.path.join(support, "requests", ".tmp.test")
+    with open(tmp, "wb") as f: f.write(data)
+    os.rename(tmp, os.path.join(support, "requests", q[:-5] + ".answer"))
+
+print("island-answer: app down")
+d, p = make_support(False)
+t = time.perf_counter(); pr = start_answer(d); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"" and err == b"", "exit 0, no output")
+check(requests(d) == [], "no request written")
+shutil.rmtree(d)
+
+print("island-answer: app up")
+d, p = make_support(True)
+shutil.rmtree(os.path.join(d, "requests"))
+pr = start_answer(d); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"" and not os.path.exists(os.path.join(d, "requests")), "no requests dir (older app): exit 0, nothing written")
+os.makedirs(os.path.join(d, "requests"))
+
+pr = start_answer(d)
+q = wait_request(d)
+check(q is not None and q.startswith("q-%d-" % os.getpid()), "request file appears, named q-<caller pid>-<hook pid>.json")
+check(q is not None and open(os.path.join(d, "requests", q), "rb").read() == QUESTION, "request holds the payload byte-exact")
+t = time.perf_counter(); write_answer(d, q, ANSWER_OUT); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == ANSWER_OUT and err == b"", "answered: prints exactly the app's answer, exit 0")
+check(ms is not None and ms < 1000, f"answer picked up quickly ({ms:.0f} ms after the hook was asked to finish)" if ms else "answer picked up")
+check(requests(d) == [], "answered: request and answer files removed")
+
+pr = start_answer(d); q = wait_request(d)
+os.remove(os.path.join(d, "requests", q)); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"" and ms is not None and ms < 1000, "withdrawn by the app (answered in the chat): exit 0, no output, < 1 s")
+check(requests(d) == [], "withdrawn: nothing left")
+
+pr = start_answer(d); q = wait_request(d)
+write_answer(d, q, b"not json\n"); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"", "answer file that is not JSON: printed nothing, exit 0")
+check(requests(d) == [], "bad answer: nothing left")
+
+pr = start_answer(d); q = wait_request(d)
+pr.terminate(); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"", "SIGTERM (Claude Code's timeout / Stop): exit 0, no output")
+check(requests(d) == [], "SIGTERM: request removed")
+
+t0 = time.perf_counter(); pr = start_answer(d, seconds=1); ms, out, err, rc = finish(pr)
+wall = (time.perf_counter() - t0) * 1000
+check(rc == 0 and out == b"" and 900 < wall < 3000, f"own time limit: gives up quietly ({wall:.0f} ms for 1 s)")
+check(requests(d) == [], "time limit: request removed")
+
+# The limit is by the clock: with every `sleep` taking 1 s instead of 0.2 s (a loaded Mac), a tick
+# count would run 5x over; the end time still holds (checked about every 5 sleeps).
+slow = tempfile.mkdtemp()
+with open(os.path.join(slow, "sleep"), "w") as f: f.write("#!/bin/sh\nexec /bin/sleep 1\n")
+os.chmod(os.path.join(slow, "sleep"), 0o755)
+t0 = time.perf_counter(); pr = start_answer(d, seconds=2, path=slow); ms, out, err, rc = finish(pr, timeout=15)
+wall = (time.perf_counter() - t0) * 1000
+check(rc == 0 and out == b"" and wall < 8000, f"slow sleeps: still ends by the clock ({wall:.0f} ms for a 2 s limit)")
+shutil.rmtree(slow)
+
+# A stale answer file under the new question's name is never printed (the hook clears it first).
+# exec keeps the pid, so the wrapper can plant <id>.answer before the hook runs.
+stale = tempfile.mkdtemp()
+wrap = os.path.join(stale, "wrap")
+with open(wrap, "w") as f:
+    f.write('#!/bin/sh\nprintf \'{"stale":true}\\n\' > "$CLAUDE_ISLAND_SUPPORT/requests/q-$PPID-$$.answer"\nexec "%s"\n' % ANSWER)
+os.chmod(wrap, 0o755)
+pr = start_answer(d, argv=[wrap]); q = wait_request(d)
+time.sleep(0.5)
+check(pr.poll() is None, "stale answer: hook still waiting (did not take the planted answer)")
+write_answer(d, q, ANSWER_OUT); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == ANSWER_OUT, "stale answer: prints only the real answer")
+check(requests(d) == [], "stale answer: nothing left")
+shutil.rmtree(stale)
+
+for name, data in [("binary", os.urandom(4096)), ("empty", b""), ("shell metachars", b'{"session_id":"$(touch /tmp/PWNED)"}')]:
+    pr = start_answer(d, data, seconds=1); ms, out, err, rc = finish(pr)
+    check(rc == 0 and out == b"" and err == b"" and requests(d) == [], f"{name}: exit 0, no output, nothing left")
+check(not os.path.exists("/tmp/PWNED"), "no command execution")
+
+pr = start_answer(d, payload(3_000_000), seconds=1); q = wait_request(d)
+check(q is not None and os.path.getsize(os.path.join(d, "requests", q)) == 1024 * 1024, "3 MB payload: request capped at 1 MiB")
+ms, out, err, rc = finish(pr); check(rc == 0 and out == b"", "capped request: exit 0, no output")
+
+for i in range(20):
+    open(os.path.join(d, "requests", "q-1-%d.json" % (100000 + i)), "w").write("{}")
+pr = start_answer(d); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"" and ms is not None and ms < 1000, "20 already waiting: exit 0 at once, nothing added")
+check(len(requests(d)) == 20, "cap: no 21st request")
+for f in requests(d): os.remove(os.path.join(d, "requests", f))
+
+pr = start_answer(d); q = wait_request(d)
+p.kill(); p.wait(); ms, out, err, rc = finish(pr)
+check(rc == 0 and out == b"" and ms is not None and ms < 2500, f"app quits while waiting: exit 0, no output ({ms:.0f} ms)" if ms else "app quits")
+check(requests(d) == [], "app quit: request removed")
+shutil.rmtree(d)
 
 
 # ---- timing: all scenarios interleaved round-robin, so machine load hits every row equally ----

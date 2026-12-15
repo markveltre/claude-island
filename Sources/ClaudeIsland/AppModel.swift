@@ -13,7 +13,18 @@ struct Bulge: Equatable {
 /// Main-thread model: owns the SessionStore, turns events into UI state and alerts.
 @MainActor
 final class AppModel: ObservableObject {
+    /// Top-level rows. Child sessions (started from inside another session) are in `children`.
     @Published private(set) var sessions: [Session] = []
+    /// Parent session id -> its child sessions (AppModel+Nesting.swift). Never alert, no dots.
+    @Published var children: [String: [Session]] = [:]
+    /// Parents whose helper list is unfolded.
+    @Published var nestExpanded: Set<String> = []
+    /// child id -> parent id (sticky while the child lives), and the link pass's bookkeeping.
+    var nestLinks: [String: Nesting.Link] = [:]
+    /// Children folded under a visible parent at the last refresh (they never alert).
+    var foldedChildren: Set<String> = []
+    var nestKey = ""
+    var nestRunning = false
     @Published var mode: IslandMode = .collapsed
     @Published private(set) var bulge: Bulge?
     @Published private(set) var pendingAlerts: [Bulge] = []
@@ -39,6 +50,24 @@ final class AppModel: ObservableObject {
     @Published private(set) var previewIconRow: String?
     var onQuickToggle: (() -> Void)?
 
+    // MARK: answers (logic in AppModel+Answers.swift)
+    /// Questions the answer hook is holding open, oldest first.
+    @Published var answerRequests: [AnswerRequest] = []
+    /// What the owner picked so far, per request id.
+    @Published var answerDrafts: [String: AnswerDraft] = [:]
+    /// Sessions whose answer was just sent (row shows "Sent"), until the session moves on.
+    @Published var answersSent: [String: Date] = [:]
+    /// Answer buttons' frames (panel coordinates), keyed "<request id>|<option index>" or "<request id>|send".
+    var answerButtonFrames: [String: CGRect] = [:]
+    /// The answer button under the cursor.
+    @Published var hoveredButton: String?
+    var answerWatcher: AnswerWatcher?
+    /// Latest moment each session's question was settled outside the island (bounded by live sessions):
+    /// a request file read after that moment's event is withdrawn on arrival.
+    var answerSettled: [String: Date] = [:]
+    /// The answer panels changed (the island's shape and the 1-4 keys follow).
+    var onAnswersChange: (() -> Void)?
+
     func pointerMoved(_ p: CGPoint?) {
         // Only the visible part of a row counts (rows scrolled under the header / footer don't).
         let layout = clickLayout
@@ -46,6 +75,8 @@ final class AppModel: ObservableObject {
         if id != hoveredRow { hoveredRow = id }
         let icon = p.flatMap { layout.previewRow(at: $0)?.id }
         if icon != previewIconRow { previewIconRow = icon }
+        let button = p.flatMap { layout.button(at: $0) }
+        if button != hoveredButton { hoveredButton = button }
     }
     private var quickCycle = QuickCycle()
     /// After an all-done celebration (shown or held) Clawd sleeps until work resumes.
@@ -107,11 +138,16 @@ final class AppModel: ObservableObject {
     @Published var layout = IslandLayout()
 
     private static var historyURL: URL { AppPaths.support.appendingPathComponent("estimates.json") }
+    /// Whole-request durations per folder (hashed), for "time left".
+    private static var requestsURL: URL { AppPaths.support.appendingPathComponent("requests.json") }
 
     init() {
         let history = (try? Data(contentsOf: Self.historyURL))
             .flatMap { try? JSONDecoder().decode(EstimateHistory.self, from: $0) } ?? EstimateHistory()
         store = SessionStore(history: history)
+        if let r = (try? Data(contentsOf: Self.requestsURL)).flatMap({ try? JSONDecoder().decode(RequestHistory.self, from: $0) }) {
+            store.requests = r
+        }
     }
 
     func start() {
@@ -121,6 +157,7 @@ final class AppModel: ObservableObject {
         }
         spool.start()
         self.spool = spool
+        startAnswers()
 
         scheduleMuteExpiry()
         let fb = FallbackWatcher(
@@ -159,6 +196,7 @@ final class AppModel: ObservableObject {
 
     func stop() {
         spool?.stop()
+        answerWatcher?.stop()
         saveHistory()
     }
 
@@ -176,26 +214,47 @@ final class AppModel: ObservableObject {
         }
         var transitions: [StateChange] = []
         for e in events { transitions += store.apply(e) }
-        if !replay { noteFinishes(transitions) }
+        withdrawAnswered(by: events)
+        if !replay { noteFinishes(transitions.filter { !isNestedChild($0.sessionId) }) }
         refresh()
         processAlerts(replay ? [] : bulges(for: transitions))
-        if store.historyDirty { scheduleSave() }
+        if store.historyDirty || store.requestsDirty { scheduleSave() }
     }
 
     func ingestRegistry(_ entries: [RegistryEntry]) {
         let tr = store.applyRegistry(entries)
-        noteFinishes(tr.filter { $0.from != nil })
+        noteFinishes(tr.filter { $0.from != nil && !isNestedChild($0.sessionId) })
         refresh()
         processAlerts(bulges(for: tr.filter { $0.from != nil }))
+        // An interrupted turn shows up as the registry going idle with no Stop; the file does not
+        // change again after that, so look once more when the grace period is over.
+        registryRecheck?.invalidate()
+        registryRecheck = nil
+        if let wait = store.interruptRecheck(entries) {
+            let t = Timer(timeInterval: wait + 0.5, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.ingestRegistry(entries) }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            registryRecheck = t
+        }
     }
+    private var registryRecheck: Timer?
 
     private var lastSkip: [String: Date] = [:]
 
     func refresh() {
         let oldCount = sessions.count
         let before = cleared
-        sessions = store.ordered.filter { !cleared.isHidden($0.id, lastEventAt: $0.lastEventAt) }
+        let split = splitNested(store.ordered.filter { !cleared.isHidden($0.id, lastEventAt: $0.lastEventAt) })
+        sessions = split.top
+        if !children.isEmpty || !split.children.isEmpty {
+            let counts = { (m: [String: [Session]]) in m.mapValues(\.count) }
+            let reshape = counts(children) != counts(split.children)
+            children = split.children
+            if reshape { onAnswersChange?() }   // the list's extra height changed
+        }
         if cleared != before { saveCleared() }
+        updateNesting()
         noteDayIfNeeded()
         let skip = store.transcriptSkip
         if skip != lastSkip { lastSkip = skip; fallback?.setSkip(skip) }
@@ -207,6 +266,7 @@ final class AppModel: ObservableObject {
         if sessions.contains(where: { $0.state == .working || $0.state == .needsYou }) { sleepyAfterCelebration = false }
         if celebration.update(sessions, now: Date()) { celebrateRequested = true }
         ensureSummaries()
+        pruneSentAnswers()
         scheduleCalmDown()
     }
 
@@ -312,11 +372,14 @@ final class AppModel: ObservableObject {
     private func housekeep() {
         store.relax()
         let gone = store.expireGhosts { ProcessTools.isAlive($0) }
+        answerWatcher?.rescan()   // a hook killed outright leaves its request file behind
         lastAlert = lastAlert.filter { store.session($0.key) != nil }   // bounded by live sessions
+        answerSettled = answerSettled.filter { store.session($0.key) != nil }
+        updateNesting(force: true)   // a pid-less session's process may have shown up since
         if !gone.isEmpty { IslandLog.write("expired ghosts: \(gone.joined(separator: ", "))") }
         refresh()
         if celebrateRequested { processAlerts([]) }
-        if store.historyDirty { saveHistory() }
+        if store.historyDirty || store.requestsDirty { saveHistory() }
         onSessionsChange?()   // status items may have moved
     }
 
@@ -327,8 +390,8 @@ final class AppModel: ObservableObject {
         let now = Date()
         var out: [(id: String, bulge: Bulge)] = []
         for t in transitions {
-            guard let to = t.to, to == .needsYou || to == .done, t.from != to,
-                  let s = store.session(t.sessionId) else { continue }
+            guard let to = t.to, to == .needsYou || to == .done, t.from != to, !t.restored,   // a restore is no news
+                  let s = store.session(t.sessionId), !isNestedChild(s.id) else { continue }   // helpers never alert
             if t.from == nil && to == .done { continue }  // first sight of an already-finished session
             if let last = lastAlert[s.id], now.timeIntervalSince(last) < 2, to == .done { continue }
             lastAlert[s.id] = now
@@ -378,7 +441,7 @@ final class AppModel: ObservableObject {
             switch decision {
             case .show: show(b)
             case .hold: pendingAlerts.append(b)
-            case .skip: break   // Claude app is in front: state/badge/list still update silently
+            case .skip: break   // muted (or the optional Claude-frontmost rule): state/badge/list still update silently
             }
         }
         releaseHeldAlerts(decision)
@@ -488,7 +551,7 @@ final class AppModel: ObservableObject {
 
     var headline: Session? { sessions.first }
 
-    func estimate(for s: Session, now: Date) -> String? { store.estimate(for: s, now: now) }
+    func estimate(for s: Session, now: Date) -> TimeLeft? { store.timeLeft(for: s, now: now) }
 
     // MARK: persistence
 
@@ -505,9 +568,14 @@ final class AppModel: ObservableObject {
     }
 
     private func saveHistory() {
-        guard let d = try? JSONEncoder().encode(store.history) else { return }
-        try? d.write(to: Self.historyURL, options: .atomic)
-        store.markHistorySaved()
+        if let d = try? JSONEncoder().encode(store.history) {
+            try? d.write(to: Self.historyURL, options: .atomic)
+            store.markHistorySaved()
+        }
+        if store.requestsDirty, let d = try? JSONEncoder().encode(store.requests) {
+            try? d.write(to: Self.requestsURL, options: .atomic)
+            store.markRequestsSaved()
+        }
     }
 }
 

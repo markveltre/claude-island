@@ -12,6 +12,10 @@ file up to <settings>.claude-island-backup-<time>-<pid>, change it, and verify t
 Our entries are recognised by MARKER in the command string, so we never touch anyone else's hooks.
 The manifest records which containers ("hooks" key, per-event lists) we created, so uninstall can
 remove exactly what install added and nothing more.
+
+install also adds the answer hook (hooks/island-answer, copied next to island-hook): one
+PermissionRequest entry with matcher "AskUserQuestion" and a 600 s timeout. Its command is the
+status hook's command with island-hook replaced by island-answer.
 """
 import json, os, shutil, sys, tempfile, time
 
@@ -20,6 +24,10 @@ EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Post
           "Notification", "PermissionRequest", "Stop", "SubagentStop", "SessionEnd"]
 TOOL_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest"}
 TIMEOUT_S = 2
+ANSWER_MARKER = "/bin/island-answer\""
+ANSWER_EVENT = "PermissionRequest"
+ANSWER_MATCHER = "AskUserQuestion"
+ANSWER_TIMEOUT_S = 600
 
 
 def read_text(path):
@@ -98,14 +106,26 @@ def verify(path, dest):
 
 
 def ours(hook):
-    return isinstance(hook, dict) and MARKER in str(hook.get("command", ""))
+    """Either of our hooks (status or answer)."""
+    c = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+    return MARKER in c or ANSWER_MARKER in c
+
+
+def group_has(group, marker):
+    return any(isinstance(h, dict) and marker in str(h.get("command", "")) for h in group.get("hooks", []))
+
+
+def answer_command(command):
+    """The answer hook's command: the status hook's path with island-hook -> island-answer."""
+    assert command.endswith(MARKER), command
+    return command[: -len(MARKER)] + ANSWER_MARKER
 
 
 def install(settings_path, command, manifest_path):
     original = check(settings_path)
-    dest = backup(settings_path)
     s = json.loads(original)
-    manifest = load(manifest_path) if os.path.exists(manifest_path) else {"created_hooks_key": False, "created_events": []}
+    had_manifest = os.path.exists(manifest_path)
+    manifest = load(manifest_path) if had_manifest else {"created_hooks_key": False, "created_events": []}
     # Exact bytes from before the first install: uninstall writes them back verbatim when the
     # unmerged settings equal them, so an untouched file round-trips byte-identically.
     manifest.setdefault("original_text", original)
@@ -120,13 +140,24 @@ def install(settings_path, command, manifest_path):
             groups = hooks[ev] = []
             if ev not in manifest["created_events"]:
                 manifest["created_events"].append(ev)
-        if any(ours(h) for g in groups for h in g.get("hooks", [])):
+        if any(group_has(g, MARKER) for g in groups):
             continue  # already installed: idempotent
         group = {"hooks": [{"type": "command", "command": command, "timeout": TIMEOUT_S}]}
         if ev in TOOL_EVENTS:
             group = {"matcher": "*", **group}
         groups.append(group)
         added.append(ev)
+    permission = hooks[ANSWER_EVENT]  # exists: the loop above made it
+    if not any(group_has(g, ANSWER_MARKER) for g in permission):
+        permission.append({"matcher": ANSWER_MATCHER, "hooks": [
+            {"type": "command", "command": answer_command(command), "timeout": ANSWER_TIMEOUT_S}]})
+        added.append(f"answers ({ANSWER_EVENT} {ANSWER_MATCHER})")
+    if not added:  # already installed: leave settings.json (and its backups) alone
+        if not had_manifest:
+            save(manifest_path, manifest, like="")
+        print("added hooks for: nothing (already installed)")
+        return
+    dest = backup(settings_path)
     save(settings_path, s)
     verify(settings_path, dest)
     save(manifest_path, manifest, like="")

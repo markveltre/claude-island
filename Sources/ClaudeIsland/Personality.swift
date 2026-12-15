@@ -130,7 +130,7 @@ extension AppModel {
 
     /// Done transitions: counted (stats) and logged for the big-day rule.
     func noteFinishes(_ transitions: [StateChange]) {
-        let done = transitions.filter { $0.to == .done && $0.from != nil && $0.from != .done }.count
+        let done = transitions.filter { $0.to == .done && $0.from != nil && $0.from != .done && !$0.restored }.count
         guard done > 0 else { return }
         let now = Date()
         for _ in 0..<done { finishLog.record(now) }
@@ -278,7 +278,7 @@ extension AppModel {
                         ClickLayout.Row(id: s.id, frame: $0, state: s.state, previewIcon: previewIconFrames[s.id])
                     } },
                     clearFrame: canClear ? clearButtonFrame : nil,
-                    passThrough: Array(menuFrames.values))
+                    passThrough: Array(menuFrames.values), buttons: answerButtonFrames)
     }
 
     /// Handles a click at a panel-local point; false = not ours (menus, outside the shape).
@@ -290,6 +290,9 @@ extension AppModel {
         case .clearRow(let id): withAnimation(.spring(response: 0.38, dampingFraction: 0.85)) { clearRow(id) }
         case .clear: tapClear()
         case .open(let id): if let s = sessions.first(where: { $0.id == id }) { open(s) }
+        case .button(let key):
+            if key.hasPrefix(NestBlock.keyPrefix) { toggleNest(String(key.dropFirst(NestBlock.keyPrefix.count))) }
+            else { pressAnswerButton(key) }
         case .toggle: toggle()
         }
         return true

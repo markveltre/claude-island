@@ -49,7 +49,7 @@ enum Connect {
     static func confirmDisconnect() {
         let a = NSAlert()
         a.messageText = "Disconnect from Claude Code?"
-        a.informativeText = "Claude Island removes its 10 status hooks from ~/.claude/settings.json (it backs the file up first). Your other settings and hooks stay as they are. The island keeps working from Claude's logs, with fewer details."
+        a.informativeText = "Claude Island removes its hooks (10 status hooks and the one that lets you answer questions from the island) from ~/.claude/settings.json (it backs the file up first). Your other settings and hooks stay as they are. The island keeps working from Claude's logs, with fewer details."
         a.addButton(withTitle: "Disconnect")
         a.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)

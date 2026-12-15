@@ -61,6 +61,9 @@ public struct ProgressTracker: Equatable, Sendable {
 
     public mutating func newTurn() { turn += 1; turnOpen = true; completedAt = nil }
     public mutating func endTurn() { turnOpen = false }
+    /// A wake-up turn (a helper's report, no user prompt) continues the turn before it: its items
+    /// stay "this turn's", so the plan step and progress pie carry on.
+    public mutating func resumeTurn() { if turn > 0 { turnOpen = true } }
 
     public static func isListTool(_ tool: String) -> Bool {
         tool == "TodoWrite" || tool == "TaskCreate" || tool == "TaskUpdate" || tool.hasSuffix("update_plan")

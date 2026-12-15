@@ -132,7 +132,7 @@ chk "SUFeedURL" '[ "$($PB -c "Print :SUFeedURL" "$I")" = "https://raw.githubuser
 chk "SUPublicEDKey" '[ -n "$($PB -c "Print :SUPublicEDKey" "$I" 2>/dev/null)" ]'
 chk "public build flag (updates on)" '[ "$($PB -c "Print :ClaudeIslandPublicBuild" "$I" 2>/dev/null)" = true ]'
 chk "version $VERSION ($BUILD)" '[ "$($PB -c "Print :CFBundleShortVersionString" "$I")" = "$VERSION" ] && [ "$($PB -c "Print :CFBundleVersion" "$I")" = "$BUILD" ]'
-chk "bundled hook + installer" '[ -x "$VA/Contents/Resources/island-hook" ]'
+chk "bundled hooks + installer" '[ -x "$VA/Contents/Resources/island-hook" ] && [ -x "$VA/Contents/Resources/island-answer" ]'
 chk "no home-folder paths in the bundle (binaries too)" '! grep -rlaF "$HOME/" "$VA" >/dev/null 2>&1'
 chk "sign_update --verify" '"$SPARKLE_BIN/sign_update" "$KEYOPT" "$KEYVAL" --verify "$ZIP" "$SIG" >/dev/null 2>&1'
 # What Sparkle does on the user's Mac: check the signature with the public key inside the app.

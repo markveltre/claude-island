@@ -24,8 +24,10 @@ enum Quiet {
         }
     }
 
-    /// Skip bulge + chime while the Claude desktop app is frontmost (user request). Not replayed.
-    static let suppressAlertsWhenClaudeFrontmost = true
+    /// Skip bulge + chime while the Claude desktop app is frontmost. Off since 2026-12-14 (owner: he
+    /// keeps Claude in front, full screen, and missed most alerts). A compile-time constant, never
+    /// stored in UserDefaults, so every install gets the new behaviour with no migration.
+    static let suppressAlertsWhenClaudeFrontmost = false
 
     /// What has to be read on the main thread.
     struct Input: Sendable {

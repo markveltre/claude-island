@@ -4,16 +4,21 @@ import Foundation
 public enum AlertDecision: Equatable, Sendable {
     case show   // bulge + chime now
     case hold   // queue it, show a pending dot, replay when the quiet condition ends
-    case skip   // drop it (the user is already looking at Claude); island still updates silently
+    case skip   // drop it (only when the optional Claude-frontmost rule is on); island still updates silently
 }
 
 public struct AlertContext: Equatable, Sendable {
     public var claudeFrontmost: Bool
     public var focusOn: Bool
     public var fullScreen: Bool
+    /// Off by default (owner request, 2026-12-14): alerts show while Claude is in front too.
     public var suppressWhenClaudeFrontmost: Bool
 
-    public init(claudeFrontmost: Bool, focusOn: Bool, fullScreen: Bool, suppressWhenClaudeFrontmost: Bool = true) {
+    /// Full screen that should hold alerts: any full-screen app except Claude itself (the owner runs
+    /// Claude full screen all day; holding there meant most alerts never showed).
+    public var quietFullScreen: Bool { fullScreen && !claudeFrontmost }
+
+    public init(claudeFrontmost: Bool, focusOn: Bool, fullScreen: Bool, suppressWhenClaudeFrontmost: Bool = false) {
         self.claudeFrontmost = claudeFrontmost
         self.focusOn = focusOn
         self.fullScreen = fullScreen
@@ -22,11 +27,11 @@ public struct AlertContext: Equatable, Sendable {
 }
 
 public enum AlertGate {
-    /// Claude desktop frontmost wins over Focus/full-screen: the user is looking at Claude
-    /// (often full screen), so nothing is replayed later either.
+    /// Focus holds; a full-screen app holds unless it is Claude; otherwise show (Claude in front
+    /// included). The optional Claude-frontmost rule, when on, still drops alerts there.
     public static func decide(_ c: AlertContext) -> AlertDecision {
         if c.suppressWhenClaudeFrontmost && c.claudeFrontmost { return .skip }
-        if c.focusOn || c.fullScreen { return .hold }
+        if c.focusOn || c.quietFullScreen { return .hold }
         return .show
     }
 }

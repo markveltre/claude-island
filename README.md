@@ -15,16 +15,28 @@ Hover to see the list, click a row to jump to that session.
 
 ## Features
 
-- **Live status in the notch.** One dot per session: orange working (a small pie fills as its task list moves), amber needs you, green done, gray idle. Clawd, the pixel mascot, follows along.
+- **Live status in the notch.** One dot per session: orange working (a small pie fills as its task list moves), amber needs you, green finished, gray idle. Clawd, the pixel mascot, follows along.
+- **Timers and time left.** Each row says how long Claude has been working on your request ("4m 10s")
+  with a rough "~3 min left" once there is something to go on (its task list, or how long your
+  requests in that folder usually take), how long it has been waiting for you ("waiting 3m"), or how
+  long a finished request took ("took 4m 12s"). Request lengths are kept on your Mac as numbers only.
 - **Needs-you alerts.** The island drops down when a session wants permission or asks a question, and when one finishes.
+- **Answer from the island.** When Claude asks a multiple-choice question, its choices appear as buttons
+  on the session's row. Click one (several, then **Send**, when it asks you to pick any) and Claude carries
+  on as if you had answered in the chat. With the island clicked open, keys **1-4** pick too. You can still
+  answer in the chat instead; whichever comes first wins.
+- **Helper runs stay tidy.** When a session starts Claude runs of its own (for example `claude -p` from a
+  script), they fold into one line under that session's row ("2 helper runs · 1 working") instead of
+  showing up as separate sessions. They never alert.
 - **Jump to a session.** Click a row to bring its Terminal / iTerm2 tab or Claude desktop window forward. Press **⌃⌥Space** anywhere to jump to the next session that needs you.
 - **Previews.** Rest on a row's speech-bubble icon to read Claude's last message, or the question it is waiting on.
 - **What matters first.** Sessions that need you sit at the top, then ones that just finished, then working, then idle.
 - **Not done until it's done.** A chat stays "working" while helpers it started in the background are still running, and a reply that ends with a question for you counts as "needs you", not finished.
 - **Progress and time estimates** from each session's task list and past runs.
-- **Quiet when it should be.** Mute for an hour or until tomorrow; it holds alerts in Focus, in full screen and while you're already in Claude.
+- **Quiet when it should be.** Mute for an hour or until tomorrow; it holds alerts in Focus and while another app (a video, a presentation) is full screen. Alerts still
+  pop up while you're in Claude, full screen included.
 - **Tidy.** Clear finished chats from the island (the sessions keep running).
-- **Wardrobe.** Seasonal outfits, unlockable hats and rare surprises for Clawd.
+- **Wardrobe.** Seasonal outfits, unlockable hats and rare surprises for Clawd, worn by every Clawd on the island.
 - **Guided tour** on first launch (reopen it anytime with **Show Tutorial…**).
 - **Automatic updates** (Sparkle, EdDSA-signed).
 
@@ -54,7 +66,8 @@ To start it at login: System Settings > General > Login Items > add Claude Islan
 ## Connect to Claude Code
 
 On first launch a short tour explains the app and offers **Connect**. Connecting adds 10 small
-status hooks to `~/.claude/settings.json`:
+status hooks to `~/.claude/settings.json`, plus one answer hook (for Claude's multiple-choice
+questions, see Privacy):
 
 - the file is **backed up first** (`settings.json.claude-island-backup-<time>`),
 - only Claude Island's own entries are added; your other settings and hooks are left as they are,
@@ -76,9 +89,14 @@ Everything stays on your Mac.
   and input, your prompt) into a file in `~/Library/Application Support/ClaudeIsland/spool/`, only
   while Claude Island is running. The app reads each file once and deletes it. The hook never uses
   the network and never slows Claude down (it always exits immediately, even if the app is stuck).
+- **The answer hook** (`bin/island-answer`) runs only when Claude asks a multiple-choice question, and
+  only while Claude Island is running. It leaves the question in
+  `~/Library/Application Support/ClaudeIsland/requests/` and waits (up to 10 minutes) for the button you
+  click, then hands that answer to Claude Code. It never holds up the chat: Claude Code shows its own
+  question at the same time, and if you answer there the hook just stops.
 - **The app** also reads Claude Code's local files (`~/.claude/sessions`, `~/.claude/projects`) to show
   titles, previews and progress. It keeps only small files of its own in
-  `~/Library/Application Support/ClaudeIsland` (time estimates, wardrobe counts, a short log without
+  `~/Library/Application Support/ClaudeIsland` (time estimates and request lengths per folder, stored as a hash, wardrobe counts, a short log without
   prompt text).
 - **Network:** the only connection is the update check, once a day, to GitHub
   (`raw.githubusercontent.com/markveltre/claude-island/main/appcast.xml`) and the download from

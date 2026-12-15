@@ -54,6 +54,11 @@ public struct HookEvent: @unchecked Sendable {
     public var backgroundTasks: [BackgroundTasks.Task] = []
     /// Stop: the question the reply ends on (from the full reply, before capping), if any.
     public var closingQuestion: String? = nil
+    /// `agent_id`: set by Claude Code only on events fired inside a helper (subagent). Such events
+    /// belong to the helper, not to the chat's own turn (SessionStore keeps them off the parent row).
+    public var agentId: String? = nil
+    /// PostToolUseFailure `is_interrupt`: the user stopped the turn while this tool ran.
+    public var isInterrupt = false
     public var receivedAt: Date
     public var origin: EventOrigin
 
@@ -96,7 +101,7 @@ public struct HookEvent: @unchecked Sendable {
     }
 
     static let salvageKeys = ["session_id", "hook_event_name", "tool_name", "cwd", "transcript_path",
-                              "tool_use_id", "notification_type", "message", "source"]
+                              "tool_use_id", "notification_type", "message", "source", "agent_id"]
     private static let salvageRegex = try! NSRegularExpression(
         pattern: #""("# + salvageKeys.joined(separator: "|") + #")"\s*:\s*"((?:[^"\\]|\\.)*)""#)
 
@@ -130,6 +135,14 @@ public struct HookEvent: @unchecked Sendable {
         }
     }
 
+    /// A UserPromptSubmit that is no user prompt but a helper's / background task's report waking
+    /// the chat up (the prompt is the `<task-notification>` block). Claude Code's payload has no
+    /// field for this (its optional `source` is only "poll_event"), so the prompt text decides.
+    public var isWakeUp: Bool {
+        guard kind == .userPromptSubmit, let p = prompt else { return false }
+        return p.drop { $0.isWhitespace }.hasPrefix("<task-notification>")
+    }
+
     /// Longest `island_step` kept (the row shows one line); Task Autopilot caps it at the same length.
     public static let maxStepLabel = 200
 
@@ -151,6 +164,8 @@ public struct HookEvent: @unchecked Sendable {
         e.message = p["message"] as? String
         e.notificationType = p["notification_type"] as? String
         e.source = p["source"] as? String
+        if let a = p["agent_id"] as? String, !a.isEmpty { e.agentId = a }
+        e.isInterrupt = kind == .postToolUseFailure && isFailure(p["is_interrupt"])
         if let full = p["last_assistant_message"] as? String {
             e.lastAssistantMessage = String(full.prefix(LastMessage.keepChars))
             e.closingQuestion = ClosingQuestion.find(String(full.suffix(2000)))

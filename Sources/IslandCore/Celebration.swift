@@ -18,7 +18,11 @@ public struct CelebrationTracker: Sendable {
     public mutating func update(_ sessions: [Session], now: Date) -> Bool {
         var anyActive = false
         for s in sessions {
-            let active = s.state == .working || s.state == .needsYou
+            // A turn the user stopped is not an achievement: it never counts toward a celebration.
+            if s.interrupted && s.state == .idle { stretches.removeValue(forKey: s.id); continue }
+            // Helpers asking over a finished chat are no new activity: answering them restores the
+            // finished row, which must not end (and celebrate) a second episode.
+            let active = s.state == .working || (s.state == .needsYou && !s.onlyHelpersAsk)
             if active {
                 anyActive = true
                 let r = stretches[s.id]

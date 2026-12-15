@@ -26,7 +26,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 cp "$BINDIR/ClaudeIsland" "$APP/Contents/MacOS/ClaudeIsland"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp hooks/island-hook "$APP/Contents/Resources/island-hook"
-chmod 755 "$APP/Contents/Resources/island-hook"
+cp hooks/island-answer "$APP/Contents/Resources/island-answer"
+chmod 755 "$APP/Contents/Resources/island-hook" "$APP/Contents/Resources/island-answer"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # regenerate with: swift scripts/make-icon.swift
 # Sparkle (auto-updates). Not sandboxed, so its XPC services are not needed (Sparkle docs).
 ditto "$BINDIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"

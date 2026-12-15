@@ -316,20 +316,27 @@ final class TranscriptTests: XCTestCase {
 }
 
 final class AlertGateTests: XCTestCase {
-    func ctx(claude: Bool = false, focus: Bool = false, full: Bool = false, suppress: Bool = true) -> AlertContext {
+    func ctx(claude: Bool = false, focus: Bool = false, full: Bool = false, suppress: Bool = false) -> AlertContext {
         AlertContext(claudeFrontmost: claude, focusOn: focus, fullScreen: full, suppressWhenClaudeFrontmost: suppress)
     }
-    func testFrontmostClaudeSkips() {
-        XCTAssertEqual(AlertGate.decide(ctx(claude: true)), .skip)
-        XCTAssertEqual(AlertGate.decide(ctx(claude: true, full: true)), .skip)   // full-screen Claude: still skip, no replay
-        XCTAssertEqual(AlertGate.decide(ctx(claude: true, focus: true)), .skip)
+    /// Owner request (island.log: 151 of 300 done alerts skipped with Claude full screen in front).
+    func testClaudeInFrontShowsByDefault() {
+        XCTAssertFalse(AlertContext(claudeFrontmost: true, focusOn: false, fullScreen: false).suppressWhenClaudeFrontmost, "default off")
+        XCTAssertEqual(AlertGate.decide(ctx(claude: true)), .show)
+        XCTAssertEqual(AlertGate.decide(ctx(claude: true, full: true)), .show, "Claude full screen: shown, not held")
+        XCTAssertEqual(AlertGate.decide(ctx(claude: true, focus: true)), .hold, "Focus still holds")
+    }
+    func testOptionalClaudeRuleStillSkips() {
+        XCTAssertEqual(AlertGate.decide(ctx(claude: true, suppress: true)), .skip)
+        XCTAssertEqual(AlertGate.decide(ctx(claude: true, full: true, suppress: true)), .skip)
     }
     func testOtherAppShows() { XCTAssertEqual(AlertGate.decide(ctx()), .show) }
     func testFocusHolds() { XCTAssertEqual(AlertGate.decide(ctx(focus: true)), .hold) }
     func testFullScreenHolds() { XCTAssertEqual(AlertGate.decide(ctx(full: true)), .hold) }
-    func testSettingOffFallsBackToQuietRules() {
-        XCTAssertEqual(AlertGate.decide(ctx(claude: true, suppress: false)), .show)
-        XCTAssertEqual(AlertGate.decide(ctx(claude: true, full: true, suppress: false)), .hold)
+    func testOtherFullScreenAppsStillHold() {
+        XCTAssertEqual(AlertGate.decide(ctx(full: true)), .hold)
+        XCTAssertTrue(ctx(full: true).quietFullScreen)
+        XCTAssertFalse(ctx(claude: true, full: true).quietFullScreen)
     }
 }
 
@@ -530,6 +537,8 @@ final class GateTests: XCTestCase {
         XCTAssertNil(st.session("s")?.stepKey)   // list tools have no estimate
         st.apply(HookEvent(kind: .preToolUse, sessionId: "s", toolName: "Read", toolUseId: "3", receivedAt: t0))
         st.apply(HookEvent(kind: .postToolUse, sessionId: "s", toolName: "Read", toolUseId: "3", receivedAt: t0))
+        XCTAssertEqual(st.session("s")?.stepKey, "Bash:npm")   // the Bash call is still running
+        st.apply(HookEvent(kind: .postToolUse, sessionId: "s", toolName: "Bash", toolUseId: "1", receivedAt: t0))
         XCTAssertNil(st.session("s")?.stepKey)   // back to thinking
         st.apply(HookEvent(kind: .preToolUse, sessionId: "s", toolName: "Read", toolUseId: "4", receivedAt: t0))
         st.apply(HookEvent(kind: .permissionRequest, sessionId: "s", toolName: "Read", receivedAt: t0))
@@ -687,7 +696,7 @@ final class StatusDotTests: XCTestCase {
     func testAccessibilityLabel() {
         XCTAssertEqual(StatusDots.accessibilityLabel([sess("a", .needsYou), sess("b", .working), sess("c", .idle)]),
                        "3 sessions, 1 needs you, 1 working")
-        XCTAssertEqual(StatusDots.accessibilityLabel([sess("a", .done)]), "1 session, 1 done")
+        XCTAssertEqual(StatusDots.accessibilityLabel([sess("a", .done)]), "1 session, 1 finished")
     }
 }
 
@@ -977,7 +986,7 @@ final class ProgressDotTests: XCTestCase {
         st.apply(ev(.stop, 10))
         // Unfinished list at Stop: no progress shown or announced for the done session.
         XCTAssertNil(dot(st, 10.5).progress)
-        XCTAssertEqual(StatusDots.accessibilityLabel([st.session("s")!]), "1 session, 1 done")
+        XCTAssertEqual(StatusDots.accessibilityLabel([st.session("s")!]), "1 session, 1 finished")
         // Late TaskUpdate after Stop: silent, no state change, no progress revived.
         post(st, 11, "TaskUpdate", ["taskId": "2", "status": "completed"])
         XCTAssertEqual(st.session("s")!.state, .done)
