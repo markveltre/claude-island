@@ -327,7 +327,10 @@ final class TrackingAccuracyTests: XCTestCase {
         // A late report after the request finished: a fresh clock, but no request of its own.
         st.apply(ups(300, wake))
         XCTAssertEqual(st.session("s")?.requestStartedAt, at(300))
-        XCTAssertEqual(st.session("s")?.displayStep, "Wire it up")
+        // The finished reply checked off its step in progress (as the desktop app does), so the
+        // late report has no step left to carry on.
+        XCTAssertEqual(st.session("s")?.progress.label, "2 of 3")
+        XCTAssertNotEqual(st.session("s")?.displayStep, "Wire it up")
         var late = ev(.stop, 320); late.cwd = "/x/Proj"
         st.apply(late)
         XCTAssertEqual(st.session("s")?.lastRequestSeconds, 20)

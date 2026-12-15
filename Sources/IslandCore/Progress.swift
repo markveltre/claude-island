@@ -41,6 +41,10 @@ public struct ProgressTracker: Equatable, Sendable {
     public private(set) var turnOpen = false
     /// When this turn's items all became completed (the dot's green moment), nil otherwise.
     public private(set) var completedAt: Date?
+    /// The list came from the desktop app's `update_plan`. The app itself checks off the step in
+    /// progress when the reply ends normally, without any tool call saying so: `endTurn(finished:)`
+    /// mirrors that. TodoWrite / Task lists are not auto-completed (they say so themselves).
+    public private(set) var fromDesktopPlan = false
 
     public init(items: [PlanItem] = []) { self.items = items }
 
@@ -60,7 +64,13 @@ public struct ProgressTracker: Equatable, Sendable {
     public var hasCurrent: Bool { turnOpen && turnTotal > 0 }
 
     public mutating func newTurn() { turn += 1; turnOpen = true; completedAt = nil }
-    public mutating func endTurn() { turnOpen = false }
+    /// `finished`: the reply ended normally (Stop), not by Esc / an error.
+    public mutating func endTurn(finished: Bool = false) {
+        if finished, fromDesktopPlan {
+            for i in items.indices where items[i].status == .inProgress { items[i].status = .completed }
+        }
+        turnOpen = false
+    }
     /// A wake-up turn (a helper's report, no user prompt) continues the turn before it: its items
     /// stay "this turn's", so the plan step and progress pie carry on.
     public mutating func resumeTurn() { if turn > 0 { turnOpen = true } }
@@ -86,10 +96,12 @@ public struct ProgressTracker: Equatable, Sendable {
     private mutating func applyItems(tool: String, input: JSONObject, createdTaskId: String?) -> Bool {
         switch tool {
         case "TodoWrite":
+            fromDesktopPlan = false
             guard let todos = input["todos"] as? [JSONObject] else { return true }
             items = Self.list(todos)
             touchAll()
         case "TaskCreate":
+            fromDesktopPlan = false
             let subject = (input["subject"] as? String) ?? (input["description"] as? String) ?? "Task"
             let id = createdTaskId ?? String(items.count + 1)
             if let i = items.firstIndex(where: { $0.id == id }) { items[i].content = subject; items[i].turn = turn }
@@ -105,6 +117,7 @@ public struct ProgressTracker: Equatable, Sendable {
             items[i].turn = turn
         default:
             guard tool.hasSuffix("update_plan") else { return false }
+            fromDesktopPlan = true
             defer { touchAll() }   // every update_plan form addresses the whole plan
             if let list = input["items"] as? [JSONObject] {
                 items = Self.list(list)

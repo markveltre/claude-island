@@ -41,6 +41,12 @@ struct IslandRootView: View {
                         .offset(x: L.shape.minX, y: L.strip.height)
                         .transition(content)
                 }
+                if model.mode == .whatsNew, let card = model.whatsNew {
+                    WhatsNewCardView(model: model, card: card)
+                        .frame(width: L.shape.width, height: max(L.shape.height - L.strip.height, 0), alignment: .top)
+                        .offset(x: L.shape.minX, y: L.strip.height)
+                        .transition(content)
+                }
                 if model.mode == .expanded {
                     ExpandedList(model: model)
                         .frame(width: L.shape.width, height: max(L.shape.height - L.notchHeight, 0), alignment: .top)
@@ -74,7 +80,7 @@ struct WingContent: View {
     var body: some View {
         let head = model.headline
         let sleepy = model.sleepyAfterCelebration && model.mode != .bulge && (head?.state == .done || head?.state == .idle)
-        let mood = model.mode == .bulge ? Mood(model.bulge?.state ?? .done)
+        let mood = model.mode == .whatsNew ? .waving : model.mode == .bulge ? Mood(model.bulge?.state ?? .done)
             : sleepy ? .sleepy : (head.map { Mood($0.state) } ?? .sleepy)
         let animating = model.mode == .bulge || (head.map { model.shouldAnimate($0) } ?? false)
         let w = layout.wings
@@ -540,9 +546,13 @@ struct AppMenuItems: View {
         Button("Wardrobe\u{2026}") { WardrobeWindow.show() }
         Button("Show Tutorial\u{2026}") { OnboardingWindow.show() }
         Divider()
+        Button("What's New\u{2026}") { AppDelegate.shared?.model.showWhatsNewFromMenu() }
         Button("Check for Updates\u{2026}") { Updates.shared.checkForUpdates() }
             .disabled(!Updates.shared.enabled)
             .help(Updates.shared.enabled ? "" : Updates.shared.disabledHelp)
+        if Updates.shared.enabled {
+            AutoUpdateToggle()
+        }
         Button("About Claude Island") { AppDelegate.showAbout() }
         Button(ShareApp.menuTitle) { AppDelegate.shared?.share() }
         Divider()

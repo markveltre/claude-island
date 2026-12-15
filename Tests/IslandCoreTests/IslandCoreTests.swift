@@ -188,6 +188,43 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(p.label, "2 of 3")
     }
 
+    /// The desktop app checks off the step in progress itself when the reply ends; a finished chat
+    /// must not be left at "2 of 3". Esc / errors and TodoWrite lists are left as they are.
+    func testDesktopPlanLastStepCompletesWhenReplyEnds() {
+        var p = ProgressTracker(); p.newTurn()
+        p.apply(tool: "mcp__ccd_turn__update_plan", input: json(#"{"done":[1,2],"start":3}"#))
+        p.endTurn(finished: true)
+        XCTAssertEqual(p.label, "3 of 3"); XCTAssertNil(p.current)
+
+        var pending = ProgressTracker(); pending.newTurn()
+        pending.apply(tool: "mcp__ccd_turn__update_plan", input: json(#"{"items":[{"content":"A","status":"completed"},{"content":"B","status":"in_progress"},{"content":"C","status":"pending"}]}"#))
+        pending.endTurn(finished: true)
+        XCTAssertEqual(pending.label, "2 of 3", "a step never started stays open")
+
+        var esc = ProgressTracker(); esc.newTurn()
+        esc.apply(tool: "mcp__ccd_turn__update_plan", input: json(#"{"done":[1],"start":2}"#))
+        esc.endTurn()
+        XCTAssertEqual(esc.label, "1 of 2", "an interrupted reply does not check anything off")
+
+        var todo = ProgressTracker(); todo.newTurn()
+        todo.apply(tool: "TodoWrite", input: json(#"{"todos":[{"content":"A","status":"completed"},{"content":"B","status":"in_progress"}]}"#))
+        todo.endTurn(finished: true)
+        XCTAssertEqual(todo.label, "1 of 2", "TodoWrite lists report their own completion")
+    }
+
+    func testStopFinishesDesktopPlanInStore() {
+        let st = SessionStore()
+        func ev(_ name: String, _ extra: [String: Any] = [:]) -> HookEvent {
+            var o: [String: Any] = ["hook_event_name": name, "session_id": "plan-s", "cwd": "/Users/demo/p"]
+            for (k, v) in extra { o[k] = v }
+            return HookEvent.parsePayload(o, pid: nil)!
+        }
+        st.apply(ev("UserPromptSubmit", ["prompt": "do it"]))
+        st.apply(ev("PostToolUse", ["tool_name": "mcp__ccd_turn__update_plan", "tool_input": ["done": [1, 2], "start": 3]]))
+        st.apply(ev("Stop", ["last_assistant_message": "All done."]))
+        XCTAssertEqual(st.sessions["plan-s"]?.progress.label, "3 of 3")
+    }
+
     func testTaskCreateUpdate() {
         var p = ProgressTracker()
         p.apply(tool: "TaskCreate", input: ["subject": "Run echo hi"], createdTaskId: "1")

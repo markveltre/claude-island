@@ -301,7 +301,7 @@ enum TourText {
         case .wardrobe:
             "Dress Clawd up in the Wardrobe. Seasonal outfits switch on by themselves, new items unlock as you finish work, and keep an eye out for rare surprises (backflip!)."
         case .done:
-            "Everything lives in the menu bar icon and the island's \u{2026} menu: Show Tutorial, Wardrobe, Mute, Connect or Disconnect, and Check for Updates."
+            "Everything lives in the menu bar icon and the island's \u{2026} menu: Show Tutorial, Wardrobe, Mute, Connect or Disconnect. Updates install by themselves while you're away, and What's New shows what changed."
         }
     }
 
@@ -814,7 +814,7 @@ struct DoneVisual: View {
                 Spacer()
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(["Show Sessions", "Jump to What Needs You", "Mute", "Wardrobe\u{2026}", "Show Tutorial\u{2026}",
-                             "Disconnect from Claude Code", "Check for Updates\u{2026}", "About Claude Island"], id: \.self) { item in
+                             "Disconnect from Claude Code", "What's New\u{2026}", "Check for Updates\u{2026}", "About Claude Island"], id: \.self) { item in
                         Text(item).font(.system(size: 11)).foregroundStyle(.white.opacity(0.9))
                     }
                 }

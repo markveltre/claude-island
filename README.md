@@ -38,7 +38,8 @@ Hover to see the list, click a row to jump to that session.
 - **Tidy.** Clear finished chats from the island (the sessions keep running).
 - **Wardrobe.** Seasonal outfits, unlockable hats and rare surprises for Clawd, worn by every Clawd on the island.
 - **Guided tour** on first launch (reopen it anytime with **Show Tutorial…**).
-- **Automatic updates** (Sparkle, EdDSA-signed).
+- **Updates that install themselves** at a quiet moment (Sparkle, EdDSA-signed), then a short
+  "What's new" card drops from the notch.
 
 <p align="center">
   <img src="docs/screenshots/tour-01-welcome.png" width="300" alt="Tour: Welcome to Claude Island">
@@ -53,7 +54,7 @@ Requires macOS 14 or later, on Apple Silicon or Intel (best on a MacBook with a 
 1. Download **ClaudeIsland-x.y.z.dmg** from [Releases](https://github.com/markveltre/claude-island/releases).
 2. Open it and drag **Claude Island** to **Applications**.
 3. The first time, **right-click** the app and choose **Open**, then **Open** again. The app is signed
-   ad-hoc, not notarized by Apple, so macOS asks once. On macOS 15 or later, if there is no Open
+   with the developer's own certificate, not notarized by Apple, so macOS asks once. On macOS 15 or later, if there is no Open
    button: try to open it once, then go to **System Settings > Privacy & Security** and click
    **Open Anyway**. Alternatively, in Terminal:
 
@@ -100,14 +101,27 @@ Everything stays on your Mac.
   prompt text).
 - **Network:** the only connection is the update check, once a day, to GitHub
   (`raw.githubusercontent.com/markveltre/claude-island/main/appcast.xml`) and the download from
-  GitHub Releases when you accept an update. No analytics, no accounts.
+  GitHub Releases when an update is downloaded. No analytics, no accounts.
 
 ## Updates
 
-Claude Island checks for updates once a day and offers new versions with Sparkle; you can also use
-**Check for Updates…** in the menu. Updates are signed with an EdDSA key and verified before they
-install. Because releases are signed ad-hoc, macOS may ask again for permissions such as
-Automation (jumping to Terminal tabs) or Focus after an update.
+You don't have to do anything. Claude Island checks for a new version once a day, downloads it in
+the background, and installs it when nobody would notice: the island is closed, no chat has been
+working or waiting on you for 2 minutes, and you haven't touched the keyboard or mouse for a minute
+(it looks again every minute). It always installs when you quit. It then reopens by itself and a
+small **What's new** card drops from the notch: Clawd waves, a few plain bullets say what changed.
+It stays until you click **Got it** or click anywhere outside it; if you never do, it shows again
+next time. Open it again any time with **What's New…** in the menu.
+
+- Prefer to be asked first? Turn off **Install Updates Automatically** in the menu (it is on by
+  default; if you had turned off automatic checks in an earlier version, it starts off). Claude Island then shows Sparkle's usual "A new version is available" window instead.
+- **Check for Updates…** checks right away, with Sparkle's normal window.
+- Updates are signed with an EdDSA key and verified before they install.
+- Permissions after an update: from 1.0.4 on, every release is signed with the same certificate
+  ("Mark Veltre Apps"), so macOS knows it is the same app and keeps what you allowed: Focus,
+  Automation for jumping to Terminal / iTerm2 tabs, and Accessibility if you granted it. The one
+  update from 1.0.3 or earlier (signed ad-hoc) to 1.0.4 is a new app to macOS, so it may ask once
+  more for Focus and Automation. Nothing else needs a permission.
 
 ## Uninstall
 

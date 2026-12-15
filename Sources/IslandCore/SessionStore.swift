@@ -387,7 +387,7 @@ public final class SessionStore {
             s.pendingTools.removeAll()
             s.lastToolFailed = false
             if let m = e.lastAssistantMessage { s.lastMessage = m }
-            s.progress.endTurn()
+            s.progress.endTurn(finished: true)
             endRequest(&s, e)
             s.turnOpen = false
             set(&s, .done, now)
@@ -413,7 +413,7 @@ public final class SessionStore {
             // Nothing is left running, so no foreground helper can still be waiting on the user. Helpers
             // we saw launched in the background keep their asks (the running list may have missed one).
             closeForegroundHelperAsks(&s)
-            s.progress.endTurn()
+            s.progress.endTurn(finished: true)
             s.turnOpen = false
             endRequest(&s, e)
             set(&s, .done, now)

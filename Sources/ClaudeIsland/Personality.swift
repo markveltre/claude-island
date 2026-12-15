@@ -283,6 +283,11 @@ extension AppModel {
 
     /// Handles a click at a panel-local point; false = not ours (menus, outside the shape).
     func routeClick(_ p: CGPoint) -> Bool {
+        if mode == .whatsNew {
+            guard layout.shape.contains(p) else { return false }
+            if whatsNewButtonFrame?.insetBy(dx: -4, dy: -4).contains(p) == true { dismissWhatsNew() }
+            return true   // the rest of the card swallows the click (reading it doesn't close it)
+        }
         let route = clickLayout.route(p)
         if Self.debugFlag { IslandLog.write("click route=\(route) at=\(Int(p.x)),\(Int(p.y))") }
         switch route {

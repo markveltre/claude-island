@@ -6,6 +6,16 @@
     <description>Updates for Claude Island (unofficial; not affiliated with Anthropic).</description>
     <language>en</language>
     <item>
+      <title>Version 1.0.4</title>
+      <pubDate>Tue, 15 Dec 2026 04:23:50 +0000</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>1.0.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>Updates take care of themselves</h2><ul><li>New versions download and install by themselves, when you&#x27;re away from the keyboard and no chat is busy.</li><li>After each update this card shows what changed. Open it any time with What&#x27;s New… in the menu.</li><li>A finished chat checks off the last step of its plan, so it reads 3 of 3, not 2 of 3.</li><li>Rather be asked first? Turn off Install Updates Automatically in the menu.</li></ul>]]></description>
+      <sparkle:fullReleaseNotesLink>https://github.com/markveltre/claude-island/releases/tag/v1.0.4</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/markveltre/claude-island/releases/download/v1.0.4/ClaudeIsland-1.0.4.zip" length="2843743" type="application/octet-stream" sparkle:edSignature="Qk/cFSGG+9SJde38bNa+K29aEOZAFTDU8ijdhJP3azH7JU5Y0jTE5iFKMZGLZAjD+vMgh19xr32EaV3M2E/VAg=="/>
+    </item>
+    <item>
       <title>Version 1.0.3</title>
       <pubDate>Tue, 15 Dec 2026 03:10:40 +0000</pubDate>
       <sparkle:version>5</sparkle:version>

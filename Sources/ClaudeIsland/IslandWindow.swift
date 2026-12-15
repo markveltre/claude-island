@@ -63,7 +63,7 @@ struct IslandLayout: Equatable {
     }
 
     static func make(geo g: NotchGeometry, mode: IslandMode, rows: Int, hasSessions: Bool, wings: WingLayout,
-                     preview: Bool = false, answers: CGFloat = 0) -> IslandLayout {
+                     preview: Bool = false, answers: CGFloat = 0, card: CGFloat = 0) -> IslandLayout {
         var L = IslandLayout()
         L.wings = wings
         L.showTop = hasSessions
@@ -95,6 +95,10 @@ struct IslandLayout: Equatable {
             let bw = max(NotchGeometry.bulgeWidth, L.strip.width)
             L.shape = CGRect(x: mid - bw / 2, y: 0, width: bw, height: L.strip.height + NotchGeometry.bulgeHeight)
             L.radius = 20
+        case .whatsNew:
+            let cw = max(WhatsNewCardView.width, L.strip.width)
+            L.shape = CGRect(x: mid - cw / 2, y: 0, width: cw, height: L.strip.height + min(card, h - L.strip.height - overshoot))
+            L.radius = 22
         case .expanded:
             let ew = hasSessions ? max(NotchGeometry.expandedWidth, L.strip.width + 40) : max(emptyWidth, L.strip.width + 40)
             let extra = hasSessions ? min((preview ? previewHeight : 0) + answers, maxExtra) : 0
@@ -295,7 +299,7 @@ final class IslandController {
     func relayout() {
         let L = IslandLayout.make(geo: geometry, mode: model.mode, rows: model.sessions.count,
                                   hasSessions: !model.sessions.isEmpty, wings: wings, preview: model.previewId != nil,
-                                  answers: CGFloat(model.answerPanelsHeight + model.nestHeight))
+                                  answers: CGFloat(model.answerPanelsHeight + model.nestHeight), card: model.whatsNewHeight)
         if L.shape != model.layout.shape {
             let old = model.layout.shape
             let mid = old.intersection(L.shape)
@@ -415,7 +419,15 @@ final class IslandController {
             }
             return handled ? nil : e
         }) { monitors.append(m) }
-        // A click anywhere else closes an open island (pinned or not).
+        // Esc closes the what's-new card only when the key press is ours (our app active). Never a
+        // global hot key: the card can be up when the user comes back, and Esc in Terminal must still
+        // reach Claude Code.
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.keyDown], handler: { [weak self] e in
+            let mine = e.keyCode == UInt16(kVK_Escape) && MainActor.assumeIsolated { self?.model.mode == .whatsNew }
+            if mine { MainActor.assumeIsolated { self?.model.dismissWhatsNew() } }
+            return mine ? nil : e
+        }) { monitors.append(m) }
+        // A click anywhere else closes an open island (pinned or not), and the what's-new card.
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.outsideClick() }
         }) { monitors.append(m) }
@@ -440,6 +452,12 @@ final class IslandController {
             model.look(pointerX: nil, spriteMidX: 0)
         }
         if model.mode == .expanded { model.pointerMoved(L.shape.contains(q) ? q : nil) }
+        if model.mode == .whatsNew {
+            // The card stays until "Got it" / Esc: no hover open / close, just the button's highlight.
+            let over = model.whatsNewButtonFrame?.contains(q) == true ? WhatsNewCardView.buttonKey : nil
+            if model.hoveredButton != over { model.hoveredButton = over }
+            return
+        }
         let trigger = (model.mode == .bulge ? L.shape : L.strip).insetBy(dx: -IslandLayout.hoverMargin, dy: -IslandLayout.hoverMargin)
         let openArea = L.shape.insetBy(dx: -IslandLayout.hoverMargin, dy: -IslandLayout.hoverMargin)
         let sample = HoverMachine.Sample(x: q.x, y: q.y, inTrigger: trigger.contains(q), inOpenArea: openArea.contains(q),
@@ -456,6 +474,7 @@ final class IslandController {
     }
 
     private func apply(_ a: HoverMachine.Action?) {
+        if model.mode == .whatsNew { scheduleHoverTimer(); return }   // only "Got it" / Esc close the card
         switch a {
         case .open?: model.setMode(.expanded)
         case .close?: model.setMode(.collapsed)
@@ -490,6 +509,7 @@ final class IslandController {
     }
 
     private func outsideClick() {
+        if model.mode == .whatsNew { model.dismissWhatsNew(); return }
         // Global monitor: the click went to another app, so it was outside the island.
         if hover.isOpen || model.mode == .expanded { apply(hover.dismiss()); if model.mode == .expanded { model.setMode(.collapsed) } }
     }
@@ -500,6 +520,7 @@ final class IslandController {
         if m != .expanded, hover.isOpen { _ = hover.dismiss() }
         if m != .expanded { model.pointerMoved(nil); keysFront = nil }
         if m == .expanded, !hover.isOpen { _ = hover.click() }
+        if m != .whatsNew, model.hoveredButton == WhatsNewCardView.buttonKey { model.hoveredButton = nil }
         scheduleHoverTimer()
         relayout()
         updateAnswerKeys()

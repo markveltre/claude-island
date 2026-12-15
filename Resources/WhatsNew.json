@@ -1,0 +1,46 @@
+{
+  "versions": [
+    {
+      "version": "1.0.4",
+      "title": "Updates take care of themselves",
+      "bullets": [
+        { "symbol": "arrow.down.circle", "text": "New versions download and install by themselves, when you're away from the keyboard and no chat is busy." },
+        { "symbol": "sparkles", "text": "After each update this card shows what changed. Open it any time with What's New… in the menu." },
+        { "symbol": "checklist", "text": "A finished chat checks off the last step of its plan, so it reads 3 of 3, not 2 of 3." },
+        { "symbol": "switch.2", "text": "Rather be asked first? Turn off Install Updates Automatically in the menu." }
+      ]
+    },
+    {
+      "version": "1.0.3",
+      "title": "Answer Claude from the island",
+      "bullets": [
+        { "symbol": "hand.tap", "text": "When Claude asks a multiple-choice question, click an answer right on its row. (Choose Connect to Claude Code… once to turn this on.)" },
+        { "symbol": "rectangle.stack", "text": "Helper runs fold under the chat that started them: one line instead of many rows." },
+        { "symbol": "list.bullet.rectangle", "text": "Rows show the step from the chat's plan, and helpers no longer take over their chat's row." },
+        { "symbol": "exclamationmark.bubble", "text": "A chat stays amber until every question from it and its helpers is answered." },
+        { "symbol": "clock", "text": "Clocks on every row: how long it has run, about how long is left, and how long it took." },
+        { "symbol": "bell.badge", "text": "Alerts show while you're in Claude, even full screen, and every Clawd wears your outfit." }
+      ]
+    },
+    {
+      "version": "1.0.2",
+      "title": "Lighter, and more honest",
+      "bullets": [
+        { "symbol": "battery.100", "text": "Much lighter on battery: the animations now run on macOS's own animation system. Thanks to Brian Stockwell." },
+        { "symbol": "person.2", "text": "A chat stays working while helpers it started are still running." },
+        { "symbol": "questionmark.bubble", "text": "A reply that ends with a question for you turns amber and alerts you." },
+        { "symbol": "text.bubble", "text": "Rows say what Claude is doing in plain words, not raw commands." },
+        { "symbol": "menubar.rectangle", "text": "Leaving a full-screen app no longer leaves the island over your menu bar icons." }
+      ]
+    },
+    {
+      "version": "1.0.1",
+      "title": "The right row on top",
+      "bullets": [
+        { "symbol": "arrow.up.arrow.down", "text": "Chats that need you stay on top, and ones that just finished come next." },
+        { "symbol": "text.bubble", "text": "Previews open from a small speech-bubble icon on each row, not by accident." },
+        { "symbol": "party.popper", "text": "Celebrations play even while the Claude app is in front." }
+      ]
+    }
+  ]
+}

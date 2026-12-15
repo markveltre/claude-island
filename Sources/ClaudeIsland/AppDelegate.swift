@@ -33,7 +33,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setUpStatusItem()
         Connect.refreshHookIfNeeded()
         Quiet.requestFocusAccess()
+        // Before the tour marks this Mac as onboarded: an install from before 1.0.4 has no last-seen version.
+        let existing = AppPaths.defaults.object(forKey: OnboardingGate.shownKey) as? Bool == true
+            || Connect.status().hasInstall || OnboardingGate.hasUsageData(support: AppPaths.support)
+        model.whatsNewOnLaunch(existingInstall: existing)
         OnboardingWindow.showOnLaunchIfNeeded()
+        Updates.shared.gate = { [weak self] in self?.model.updateInstallGate() ?? UpdateInstallGate(
+            collapsed: false, windowOpen: false, celebrating: false, secondsSinceBusy: nil, userIdleSeconds: 0) }
         // Scriptable expand/collapse for demos and screenshots:
         //   swift -e 'import Foundation; DistributedNotificationCenter.default().postNotificationName(.init("com.markveltre.ClaudeIsland.expand"), object: nil)'
         let dnc = DistributedNotificationCenter.default()
@@ -83,9 +89,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         connect.target = self
         connectItem = connect
         menu.addItem(.separator())
+        menu.addItem(withTitle: "What's New\u{2026}", action: #selector(whatsNewFromMenu), keyEquivalent: "").target = self
         let updates = menu.addItem(withTitle: Updates.shared.menuTitle, action: Updates.shared.enabled ? #selector(updatesFromMenu) : nil, keyEquivalent: "")
         updates.target = self
         if !Updates.shared.enabled { updates.toolTip = Updates.shared.disabledHelp }
+        if Updates.shared.enabled {   // public builds only: local builds never update
+            let auto = menu.addItem(withTitle: "Install Updates Automatically", action: #selector(toggleAutoUpdate), keyEquivalent: "")
+            auto.target = self
+            autoItem = auto
+        }
         menu.addItem(withTitle: "About Claude Island", action: #selector(aboutFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: ShareApp.menuTitle, action: #selector(shareFromMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -100,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func quickFromMenu() { model.quickKey() }
     @objc private func tutorialFromMenu() { OnboardingWindow.show() }
     @objc private func updatesFromMenu() { Updates.shared.checkForUpdates() }
+    @objc private func whatsNewFromMenu() { model.showWhatsNewFromMenu() }
+    private var autoItem: NSMenuItem?
+    @objc private func toggleAutoUpdate() { Updates.shared.automatic.toggle() }
     @objc private func aboutFromMenu() { AppDelegate.showAbout() }
     private var connectItem: NSMenuItem?
     @objc private func connectFromMenu() {
@@ -127,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Rebuilds the Mute submenu (and its title) each time a menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        autoItem?.state = Updates.shared.automatic ? .on : .off
         if menu === statusItem?.menu, let c = connectItem {
             let st = Connect.status()
             c.title = st.isConnected ? "Disconnect from Claude Code" : (st.hasInstall ? "Repair Claude Code Connection\u{2026}" : "Connect to Claude Code\u{2026}")

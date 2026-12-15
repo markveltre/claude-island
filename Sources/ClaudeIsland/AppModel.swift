@@ -2,7 +2,13 @@ import AppKit
 import SwiftUI
 import IslandCore
 
-enum IslandMode: Equatable { case collapsed, expanded, bulge }
+enum IslandMode: Equatable { case collapsed, expanded, bulge, whatsNew }
+
+/// The "what's new" card: what it says on top and the notes to list (newest first).
+struct WhatsNewCard: Equatable {
+    var headline: String
+    var entries: [WhatsNewEntry]
+}
 
 struct Bulge: Equatable {
     var title: String
@@ -27,6 +33,13 @@ final class AppModel: ObservableObject {
     var nestRunning = false
     @Published var mode: IslandMode = .collapsed
     @Published private(set) var bulge: Bulge?
+    /// The what's-new card while mode == .whatsNew (kept after, so the shape can spring closed).
+    @Published var whatsNew: WhatsNewCard?
+    var whatsNewButtonFrame: CGRect?
+    /// When the card opened (an unanswered card stops blocking a quiet install after a long idle).
+    var whatsNewSince: Date?
+    /// When a session was last seen Working or Needs you (updates install only after a quiet spell).
+    var lastBusyAt: Date?
     @Published private(set) var pendingAlerts: [Bulge] = []
     /// When the list was last opened: done dots dim once seen.
     @Published private(set) var seenAt: Date?
@@ -263,7 +276,10 @@ final class AppModel: ObservableObject {
         if previews.keys.contains(where: { store.session($0) == nil }) { previews = previews.filter { store.session($0.key) != nil } }
         if rowFrames.count > sessions.count { rowFrames = rowFrames.filter { store.session($0.key) != nil } }
         if previewIconFrames.count > sessions.count { previewIconFrames = previewIconFrames.filter { store.session($0.key) != nil } }
-        if sessions.contains(where: { $0.state == .working || $0.state == .needsYou }) { sleepyAfterCelebration = false }
+        if sessions.contains(where: { $0.state == .working || $0.state == .needsYou }) {
+            sleepyAfterCelebration = false
+            lastBusyAt = Date()
+        }
         if celebration.update(sessions, now: Date()) { celebrateRequested = true }
         ensureSummaries()
         pruneSentAnswers()
@@ -484,6 +500,8 @@ final class AppModel: ObservableObject {
 
     /// Callers (applyAlerts, releaseHeldAlerts) have already dropped everything while muted.
     private func show(_ b: Bulge) {
+        // The what's-new card stays until dismissed: hold the alert and show it afterwards.
+        if mode == .whatsNew { pendingAlerts.append(b); return }
         let soundName = b.state == .needsYou ? "Tink" : "Glass"
         if let snd = NSSound(named: NSSound.Name(soundName)) {
             snd.volume = 0.35

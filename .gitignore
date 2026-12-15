@@ -10,3 +10,4 @@ scripts/local.env
 # Never commit a Sparkle private key
 *sparkle-private-key*
 *.pem
+__pycache__/

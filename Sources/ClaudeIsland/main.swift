@@ -8,6 +8,7 @@ import IslandCore
 //   ClaudeIsland --render-rows <dir>           list rows in each state + bulges, to PNG (offscreen)
 //   ClaudeIsland --print-nesting                live sessions and which fold under which (read-only)
 //   ClaudeIsland --render-nesting <dir>         helper lines under a row, to PNG (offscreen)
+//   ClaudeIsland --render-whatsnew <dir> [<WhatsNew.json>]   the what's-new card, to PNG (offscreen)
 //   ClaudeIsland --answer-once <support dir> <option number> [seconds]
 //       test stand-in for the island: waits for one question from hooks/island-answer in
 //       <support dir>/requests and answers option <n> (1-based) of every question with the app's own code
@@ -50,6 +51,13 @@ enum CLI {
             } catch {
                 FileHandle.standardError.write(Data("ClaudeIsland: \(error)\n".utf8))
                 return 1
+            }
+        case "--render-whatsnew":
+            guard a.count >= 2 else { return usage() }
+            return MainActor.assumeIsolated {
+                NSApplication.shared.setActivationPolicy(.prohibited)   // never shows anything
+                return WhatsNewRenders.render(to: URL(fileURLWithPath: a[1], isDirectory: true),
+                                              notes: a.count >= 3 ? URL(fileURLWithPath: a[2]) : nil)
             }
         case "--render-rows":
             guard a.count >= 2 else { return usage() }

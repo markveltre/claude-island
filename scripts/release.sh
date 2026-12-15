@@ -3,9 +3,12 @@
 #
 #   scripts/release.sh 1.0.0
 #
+#  0. requires a Resources/WhatsNew.json entry for VERSION (the in-app "What's new" card); the release
+#     notes and the appcast description are made from it
 #  1. sets CFBundleShortVersionString = VERSION in Resources/Info.plist and bumps CFBundleVersion
 #     (kept when re-running the same version)
-#  2. builds the public variant: ad-hoc signed, ClaudeIslandPublicBuild = YES (Sparkle on)
+#  2. builds the public variant: signed with the release certificate "Mark Veltre Apps" (stable
+#     designated requirement, so macOS keeps permissions across updates), ClaudeIslandPublicBuild = YES
 #  3. build/release/ClaudeIsland-VERSION.zip  (ditto -c -k --keepParent: what Sparkle downloads)
 #     build/release/ClaudeIsland-VERSION.dmg  (drag to Applications: what people download)
 #     build/release/RELEASE_NOTES-VERSION.md
@@ -35,6 +38,9 @@ PL=Resources/Info.plist
 PB=/usr/libexec/PlistBuddy
 DISCLAIMER="Unofficial. Not affiliated with or endorsed by Anthropic. Claude and the Claude mascot are Anthropic's."
 
+# 0. what's new (before anything changes)
+python3 scripts/whatsnew.py check "$VERSION" || exit 1
+
 # 1. version
 OLD_SHORT=$($PB -c "Print :CFBundleShortVersionString" $PL)
 OLD_BUILD=$($PB -c "Print :CFBundleVersion" $PL)
@@ -43,7 +49,7 @@ $PB -c "Set :CFBundleShortVersionString $VERSION" $PL
 $PB -c "Set :CFBundleVersion $BUILD" $PL
 echo "version $VERSION (build $BUILD)"
 
-# 2. public build (always ad-hoc: scripts/signing.sh ignores any local identity when PUBLIC=1)
+# 2. public build (scripts/signing.sh: always the release certificate, never a local identity)
 CLAUDE_ISLAND_PUBLIC=1 CLEAN="${CLEAN:-1}" sh scripts/build-app.sh
 APP="$ROOT/build/Claude Island.app"
 SPARKLE_BIN=$(cd "$ROOT/.build/artifacts" && find "$(pwd)" -path '*Sparkle/bin' -type d | head -1)
@@ -63,9 +69,11 @@ cat > "$NOTES" <<EOF
 
 Your Claude Code sessions, live in the MacBook notch.
 
+$(python3 scripts/whatsnew.py markdown "$VERSION")
+
 **Install:** download \`ClaudeIsland-$VERSION.dmg\`, drag Claude Island to Applications, then right-click it and choose **Open** the first time (the app is not notarized; on macOS 15 or later use System Settings > Privacy & Security > Open Anyway). Or run \`xattr -dr com.apple.quarantine "/Applications/Claude Island.app"\`.
 
-Later versions arrive through **Check for Updates…** (Sparkle, signed with an EdDSA key).
+After that, updates install by themselves: Claude Island downloads them in the background and installs one when you're away from the keyboard and no chat is busy (or when you quit it), then shows what's new. Prefer to be asked first? Turn off **Install Updates Automatically** in its menu. Updates are signed with an EdDSA key (Sparkle).
 
 Requires macOS $MIN_OS or later.
 
@@ -83,16 +91,19 @@ SIG=$(printf '%s' "$SIG_LINE" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1
 LEN=$(stat -f %z "$ZIP")
 [ -n "$SIG" ] || { echo "sign_update gave no signature: $SIG_LINE" >&2; exit 1; }
 PUBDATE=$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")
-python3 - "$ROOT/appcast.xml" "$VERSION" "$BUILD" "$PUBDATE" "$URL" "$LEN" "$SIG" "$MIN_OS" "$NOTES_URL" <<'PY'
+DESC=$(python3 scripts/whatsnew.py html "$VERSION")
+python3 - "$ROOT/appcast.xml" "$VERSION" "$BUILD" "$PUBDATE" "$URL" "$LEN" "$SIG" "$MIN_OS" "$NOTES_URL" "$DESC" <<'PY'
 import os, re, sys
-path, version, build, pubdate, url, length, sig, minos, notes = sys.argv[1:]
+path, version, build, pubdate, url, length, sig, minos, notes, desc = sys.argv[1:]
+assert "]]>" not in desc
 item = f"""    <item>
       <title>Version {version}</title>
       <pubDate>{pubdate}</pubDate>
       <sparkle:version>{build}</sparkle:version>
       <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>{minos}</sparkle:minimumSystemVersion>
-      <sparkle:releaseNotesLink>{notes}</sparkle:releaseNotesLink>
+      <description><![CDATA[{desc}]]></description>
+      <sparkle:fullReleaseNotesLink>{notes}</sparkle:fullReleaseNotesLink>
       <enclosure url="{url}" length="{length}" type="application/octet-stream" sparkle:edSignature="{sig}"/>
     </item>"""
 old = open(path).read() if os.path.exists(path) else ""
@@ -122,7 +133,9 @@ VA="$V/Claude Island.app"
 I="$VA/Contents/Info.plist"
 echo "verify (unzipped copy)"
 chk "codesign --verify --deep --strict" 'codesign --verify --deep --strict "$VA" 2>/dev/null'
-chk "ad-hoc signed (no developer identity)" 'codesign -dv "$VA" 2>&1 | grep -q "Signature=adhoc"'
+. "$ROOT/scripts/signing.sh"
+chk "signed with the release certificate (Authority, no team, designated requirement)" 'claude_island_check_public_signature "$VA" >"$V/sig.txt"; r=$?; sed "s/^/    /" "$V/sig.txt"; [ $r = 0 ]'
+chk "Sparkle helpers signed with the release certificate" 'ok=1; for x in "$VA/Contents/Frameworks/Sparkle.framework" "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"; do [ "$(codesign -dvv "$x" 2>&1 | sed -n "s/^Authority=//p")" = "$CLAUDE_ISLAND_PUBLIC_SIGN_ID" ] || ok=0; done; [ $ok = 1 ]'
 chk "Sparkle.framework present" '[ -f "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" ]'
 chk "Sparkle.framework signed" 'codesign --verify --strict "$VA/Contents/Frameworks/Sparkle.framework" 2>/dev/null'
 chk "universal binary (arm64 + x86_64)" 'lipo "$VA/Contents/MacOS/ClaudeIsland" -verify_arch arm64 x86_64'
@@ -132,6 +145,8 @@ chk "SUFeedURL" '[ "$($PB -c "Print :SUFeedURL" "$I")" = "https://raw.githubuser
 chk "SUPublicEDKey" '[ -n "$($PB -c "Print :SUPublicEDKey" "$I" 2>/dev/null)" ]'
 chk "public build flag (updates on)" '[ "$($PB -c "Print :ClaudeIslandPublicBuild" "$I" 2>/dev/null)" = true ]'
 chk "version $VERSION ($BUILD)" '[ "$($PB -c "Print :CFBundleShortVersionString" "$I")" = "$VERSION" ] && [ "$($PB -c "Print :CFBundleVersion" "$I")" = "$BUILD" ]'
+chk "WhatsNew.json bundled with a $VERSION entry" 'python3 -c "import json,sys; sys.exit(0 if any(v[\"version\"]==sys.argv[2] for v in json.load(open(sys.argv[1]))[\"versions\"]) else 1)" "$VA/Contents/Resources/WhatsNew.json" "$VERSION"'
+chk "silent updates preset (SUAutomaticallyUpdate)" '[ "$($PB -c "Print :SUAutomaticallyUpdate" "$I" 2>/dev/null)" = true ]'
 chk "bundled hooks + installer" '[ -x "$VA/Contents/Resources/island-hook" ] && [ -x "$VA/Contents/Resources/island-answer" ]'
 chk "no home-folder paths in the bundle (binaries too)" '! grep -rlaF "$HOME/" "$VA" >/dev/null 2>&1'
 chk "sign_update --verify" '"$SPARKLE_BIN/sign_update" "$KEYOPT" "$KEYVAL" --verify "$ZIP" "$SIG" >/dev/null 2>&1'
