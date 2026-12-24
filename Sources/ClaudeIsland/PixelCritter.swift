@@ -107,8 +107,16 @@ enum ClawdCanvas {
         for a in look.worn {
             for (paint, path) in paths(a) { out.append((ClawdColors.paint(paint), path.applying(t))) }
         }
-        for p in look.props {
-            out.append((ClawdColors.paint(p.paint), Path(CGRect(x: p.x, y: p.y + 1, width: 1, height: 1)).applying(t)))
+        // Neighbours of one paint share a path, so no hairlines show between their pixels.
+        var i = look.props.startIndex
+        while i < look.props.endIndex {
+            let paint = look.props[i].paint
+            var path = Path()
+            while i < look.props.endIndex, look.props[i].paint == paint {
+                path.addRect(CGRect(x: look.props[i].x, y: look.props[i].y + 1, width: 1, height: 1))
+                i += 1
+            }
+            out.append((ClawdColors.paint(paint), path.applying(t)))
         }
         return out
     }
@@ -324,36 +332,48 @@ final class PulseHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-/// A one-shot act (celebration, surprise, reaction). Driven by its own TimelineView that exists only
-/// while the act plays (AppModel removes it after `act.duration`). With Reduce Motion it shows the
-/// act's items still (a party hat, a trophy) and fades, with no movement or confetti.
+/// An act (celebration, surprise, reaction, move) from `since`, drawn ahead and played by Core
+/// Animation (ActFilm). With Reduce Motion it shows the act's items still (a party hat, a trophy)
+/// and fades, with no movement or confetti.
 struct ActCritter: View {
     let act: Act
     let since: Date
     let size: CGFloat
     var worn: [Accessory] = []
     var reduceMotion = false
+    var repeats = false
 
     var body: some View {
-        let px = size / CGFloat(ClawdSprite.width)
         if reduceMotion {
-            ClawdFigure(look: ClawdLook(worn: merge(act.frame(at: 0.3).extras)), size: size)
+            ClawdFigure(look: ClawdLook(worn: act.frame(at: 0.3).worn(over: worn)), size: size)
                 .transition(.opacity)
         } else {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
-                let f = act.frame(at: ctx.date.timeIntervalSince(since))
-                ClawdFigure(look: ClawdLook(pose: f.pose, worn: merge(f.extras), props: f.props, hue: f.hue), size: size)
-                    .rotationEffect(.degrees(f.rotation))
-                    .offset(x: CGFloat(f.dx) * px, y: CGFloat(f.dy) * px * CGFloat(ClawdSprite.pixelAspect))
-            }
-            .accessibilityLabel(Text(act.title))
+            let box = ActFilm.box(size)
+            Color.clear
+                .frame(width: size, height: PixelCritter.height(forWidth: size))
+                .overlay(alignment: .bottom) {
+                    ActPlayer(key: .init(act: act, since: since, worn: worn, size: size, repeats: repeats))
+                        .frame(width: box.size.width, height: box.size.height)
+                        .offset(y: ActFilm.padBottom * box.unit.height)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityElement()
+                .accessibilityLabel(Text(act.title))
         }
     }
+}
 
-    /// Act items replace the worn item of the same slot (a party hat replaces the Santa hat).
-    private func merge(_ extras: [Accessory]) -> [Accessory] {
-        let slots = Set(extras.compactMap(\.slot))
-        return worn.filter { $0.slot.map { !slots.contains($0) } ?? true } + extras
+/// One still moment of an act (the Moves tab's tiles).
+struct ActStill: View {
+    let act: Act
+    let size: CGFloat
+    var worn: [Accessory] = []
+    var body: some View {
+        let f = act.frame(at: act.posterTime)
+        let px = size / CGFloat(ClawdSprite.width)
+        ClawdFigure(look: ClawdLook(pose: f.pose, worn: f.worn(over: worn), props: f.props, hue: f.hue), size: size)
+            .rotationEffect(.degrees(f.rotation))
+            .offset(x: CGFloat(f.dx) * px, y: CGFloat(f.dy) * px * CGFloat(ClawdSprite.pixelAspect))
     }
 }
 

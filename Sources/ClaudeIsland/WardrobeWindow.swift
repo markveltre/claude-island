@@ -16,7 +16,7 @@ enum WardrobeWindow {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 660),
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "Wardrobe"
+            w.title = "Wardrobe and Moves"
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.isMovableByWindowBackground = true
@@ -25,7 +25,7 @@ enum WardrobeWindow {
             fx.material = .underWindowBackground
             fx.blendingMode = .behindWindow
             fx.state = .active
-            let host = NSHostingView(rootView: WardrobeView(model: model, state: model.wardrobe))
+            let host = NSHostingView(rootView: WardrobeTabs(model: model, state: model.wardrobe))
             host.translatesAutoresizingMaskIntoConstraints = false
             fx.addSubview(host)
             NSLayoutConstraint.activate([
@@ -47,6 +47,30 @@ enum WardrobeWindow {
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// Outfits and Moves, switched at the top.
+struct WardrobeTabs: View {
+    enum Tab: String, CaseIterable { case outfits = "Outfits", moves = "Moves" }
+    let model: AppModel
+    @ObservedObject var state: WardrobeState
+    @State var tab: Tab = .outfits
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 220)
+            .padding(.top, 36)      // under the transparent title bar
+            .padding(.bottom, 12)
+            switch tab {
+            case .outfits: WardrobeView(model: model, state: state)
+            case .moves: MovesView(model: model, state: state)
+            }
+        }
+        .frame(minWidth: 470, minHeight: 520)
     }
 }
 
@@ -79,10 +103,8 @@ struct WardrobeView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 36)    // under the transparent title bar
             .padding(.bottom, 16)
         }
-        .frame(minWidth: 470, minHeight: 520)
     }
 
     // MARK: preview

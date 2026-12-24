@@ -299,9 +299,9 @@ enum TourText {
         case .tidy:
             "Clear finished chats with the \u{2715} on a row or Clear (the sessions keep running). Mute for an hour or until tomorrow. The island holds alerts in Focus and while another app is full screen; it still pops up over Claude, even full screen."
         case .wardrobe:
-            "Dress Clawd up in the Wardrobe. Seasonal outfits switch on by themselves, new items unlock as you finish work, and keep an eye out for rare surprises (backflip!)."
+            "Dress Clawd up in the Wardrobe. Seasonal outfits switch on by themselves, and new items unlock as you finish work. In its Moves tab, pick what Clawd does on the closed island (dance, backflip, guitar\u{2026}) and how often."
         case .done:
-            "Everything lives in the menu bar icon and the island's \u{2026} menu: Show Tutorial, Wardrobe, Mute, Connect or Disconnect. Updates install by themselves while you're away, and What's New shows what changed."
+            "Everything lives in the menu bar icon and the island's \u{2026} menu: Show Tutorial, Wardrobe and Moves, Mute, Connect or Disconnect. Updates install by themselves while you're away, and What's New shows what changed."
         }
     }
 
@@ -314,7 +314,7 @@ enum TourText {
         case .opening: "The open session list with a pointer resting on a row's preview icon and its preview."
         case .quickKey: "A session asking which date library to use, with its choices as buttons on the island, and the keys Control, Option and Space."
         case .tidy: "A row's clear button, the Clear button and the Mute menu."
-        case .wardrobe: "Clawd in a Santa hat with a coffee mug, and other hats."
+        case .wardrobe: "Clawd in a Santa hat with a coffee mug, other hats, and a dancing Clawd."
         case .done: "The Claude Island menu bar menu."
         }
     }
@@ -776,7 +776,7 @@ struct WardrobeVisual: View {
             ForEach([Accessory.cowboy, .propeller], id: \.self) { hat in
                 PixelCritter(mood: .hop, animating: false, size: 40, worn: [hat])
             }
-            LoopingAct(act: .backflip, size: 40, animate: animate)
+            LoopingAct(act: .dance, size: 40, animate: animate)
         }
         .padding(.top, 20)
     }
@@ -812,13 +812,13 @@ struct DoneVisual: View {
             .background(Color.black.opacity(0.35))
             HStack {
                 Spacer()
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(["Show Sessions", "Jump to What Needs You", "Mute", "Wardrobe\u{2026}", "Show Tutorial\u{2026}",
+                VStack(alignment: .leading, spacing: 3.5) {
+                    ForEach(["Show Sessions", "Jump to What Needs You", "Mute", "Do a Trick", "Wardrobe and Moves\u{2026}", "Show Tutorial\u{2026}",
                              "Disconnect from Claude Code", "What's New\u{2026}", "Check for Updates\u{2026}", "About Claude Island"], id: \.self) { item in
                         Text(item).font(.system(size: 11)).foregroundStyle(.white.opacity(0.9))
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
+                .padding(.horizontal, 14).padding(.vertical, 8)
                 .frame(width: 210, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.17)))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12)))

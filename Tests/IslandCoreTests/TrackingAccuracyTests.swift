@@ -303,6 +303,21 @@ final class TrackingAccuracyTests: XCTestCase {
         XCTAssertFalse(ev(.preToolUse, 0).isWakeUp)
     }
 
+    func testOldPlanHidesAfterALaterRequestWithoutOne() {
+        let st = SessionStore()
+        st.apply(ups(0, "Ship the updater"))
+        plan(st, 1, [("A", "completed"), ("B", "completed"), ("C", "completed"), ("D", "in_progress"), ("E", "pending")])
+        st.apply(ev(.stop, 10))
+        XCTAssertEqual(st.session("s")?.progress.label, "4 of 5")
+        XCTAssertTrue(st.session("s")!.progress.isLatest, "still that reply's plan: shown")
+        st.apply(ups(20, "Give me my GitHub link"))
+        st.apply(ev(.stop, 30))
+        XCTAssertFalse(st.session("s")!.progress.isLatest, "a later reply with no plan hides the old one")
+        st.apply(ups(40, "Next thing"))
+        plan(st, 41, [("X", "in_progress")])
+        XCTAssertTrue(st.session("s")!.progress.isLatest, "a new plan shows again")
+    }
+
     func testWakeUpTurnKeepsPlanNameAndRequest() {
         let st = SessionStore()
         st.apply(ups(0, "Build the settings page"))
@@ -343,6 +358,7 @@ final class TrackingAccuracyTests: XCTestCase {
         var end = ev(.stop, 410); end.cwd = "/x/Proj"
         st.apply(end)
         XCTAssertEqual(st.requests.samples.values.first?.count, 2)
+        XCTAssertFalse(st.session("s")!.progress.isLatest, "the old plan's \"2 of 3\" no longer shows under Finished")
     }
 
     func testWakeUpFirstSeenHasNoPlanAndNoName() {

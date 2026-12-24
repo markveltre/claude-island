@@ -6,6 +6,16 @@
     <description>Updates for Claude Island (unofficial; not affiliated with Anthropic).</description>
     <language>en</language>
     <item>
+      <title>Version 1.0.5</title>
+      <pubDate>Thu, 24 Dec 2026 20:31:26 +0000</pubDate>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>1.0.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[<h2>Clawd learned some moves</h2><ul><li>Clawd now dances, jumps rope, lifts weights, skateboards and more beside the notch. In winter he throws snowballs.</li><li>Pick his moves and how often he does them: Wardrobe and Moves… in the menu. Point at a move to preview it.</li><li>Want one right now? Right-click the island and choose Do a Trick.</li><li>A finished chat no longer shows an old plan&#x27;s count, like 4 of 5.</li><li>On macOS 27, the thin gap above the island is gone and it behaves again when you switch to a full-screen app.</li></ul>]]></description>
+      <sparkle:fullReleaseNotesLink>https://github.com/markveltre/claude-island/releases/tag/v1.0.5</sparkle:fullReleaseNotesLink>
+      <enclosure url="https://github.com/markveltre/claude-island/releases/download/v1.0.5/ClaudeIsland-1.0.5.zip" length="2991008" type="application/octet-stream" sparkle:edSignature="yPfJ43iAv/oAKY0nMhhYrHRPr6NyGcx0ySru4nruYELsGHOrt9aPc/lEPfDQAOC9y0wMs0SHqXtm9Hle3pF/Dw=="/>
+    </item>
+    <item>
       <title>Version 1.0.4</title>
       <pubDate>Tue, 15 Dec 2026 04:23:50 +0000</pubDate>
       <sparkle:version>6</sparkle:version>

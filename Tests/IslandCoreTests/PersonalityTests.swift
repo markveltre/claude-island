@@ -112,44 +112,6 @@ final class ActTests: XCTestCase {
         XCTAssertNotEqual(Act.backflip.frame(at: 0.5).rotation, 0)
     }
 
-    let open = SurpriseGate(collapsed: true, anyActive: false, muted: false, quiet: false, reduceMotion: false)
-
-    func testSchedulerGating() {
-        var s = SurpriseScheduler(rng: SeededRNG(seed: 1))
-        XCTAssertNotNil(s.roll(open))
-        for g in [SurpriseGate(collapsed: false, anyActive: false, muted: false, quiet: false, reduceMotion: false),
-                  SurpriseGate(collapsed: true, anyActive: true, muted: false, quiet: false, reduceMotion: false),
-                  SurpriseGate(collapsed: true, anyActive: false, muted: true, quiet: false, reduceMotion: false),
-                  SurpriseGate(collapsed: true, anyActive: false, muted: false, quiet: true, reduceMotion: false),
-                  SurpriseGate(collapsed: true, anyActive: false, muted: false, quiet: false, reduceMotion: true)] {
-            XCTAssertNil(s.roll(g))
-        }
-        for _ in 0..<1000 {
-            let d = s.nextDelay()
-            XCTAssertGreaterThanOrEqual(d, 20 * 60); XCTAssertLessThanOrEqual(d, 40 * 60)
-        }
-    }
-
-    func testRarityDistributionSeeded() {
-        var s = SurpriseScheduler(rng: SeededRNG(seed: 42))
-        var counts: [Act: Int] = [:]
-        let n = 200_000
-        for _ in 0..<n { counts[s.roll(open)!, default: 0] += 1 }
-        let ultra = Act.ultraRare.reduce(0) { $0 + (counts[$1] ?? 0) }
-        XCTAssertEqual(Double(ultra) / Double(n), 1.0 / 200, accuracy: 0.001, "ultra-rare ~1/200")
-        let regular = Double(n - ultra)
-        let total = Double(Act.rareWeights.reduce(0) { $0 + $1.weight })
-        XCTAssertEqual(Double(counts[.backflip] ?? 0) / regular, 3.0 / 8, accuracy: 0.01, "backflip ~37.5%")
-        XCTAssertEqual(Act.rareWeights.first { $0.act == .backflip }?.weight, 3)
-        for (a, w) in Act.rareWeights where a != .backflip {
-            XCTAssertEqual(w, 1)
-            XCTAssertEqual(Double(counts[a] ?? 0) / regular, 1 / total, accuracy: 0.01, "\(a)")
-        }
-        // deterministic for a seed
-        var a = SurpriseScheduler(rng: SeededRNG(seed: 7)), b = SurpriseScheduler(rng: SeededRNG(seed: 7))
-        XCTAssertEqual((0..<50).map { _ in a.roll(open) }, (0..<50).map { _ in b.roll(open) })
-    }
-
     func testEyeDirectionFromPointerX() {
         XCTAssertEqual(EyeDirection.pose(pointerX: 100, spriteMidX: 200), "left")
         XCTAssertEqual(EyeDirection.pose(pointerX: 190, spriteMidX: 200), "open")

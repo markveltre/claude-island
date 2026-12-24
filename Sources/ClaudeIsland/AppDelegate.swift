@@ -83,7 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.muteItem = muteItem
         menu.delegate = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Wardrobe\u{2026}", action: #selector(wardrobeFromMenu), keyEquivalent: "").target = self
+        let trick = menu.addItem(withTitle: "Do a Trick", action: #selector(trickFromMenu), keyEquivalent: "")
+        trick.target = self
+        trickItem = trick
+        menu.addItem(withTitle: "Wardrobe and Moves\u{2026}", action: #selector(wardrobeFromMenu), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show Tutorial\u{2026}", action: #selector(tutorialFromMenu), keyEquivalent: "").target = self
         let connect = menu.addItem(withTitle: "Connect to Claude Code\u{2026}", action: #selector(connectFromMenu), keyEquivalent: "")
         connect.target = self
@@ -109,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showSessions() { model.setMode(.expanded) }
     @objc private func shareFromMenu() { share() }
     @objc private func wardrobeFromMenu() { WardrobeWindow.show() }
+    private var trickItem: NSMenuItem?
+    @objc private func trickFromMenu() { model.doTrick() }
     @objc private func quickFromMenu() { model.quickKey() }
     @objc private func tutorialFromMenu() { OnboardingWindow.show() }
     @objc private func updatesFromMenu() { Updates.shared.checkForUpdates() }
@@ -143,6 +148,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Rebuilds the Mute submenu (and its title) each time a menu opens.
     func menuNeedsUpdate(_ menu: NSMenu) {
         autoItem?.state = Updates.shared.automatic ? .on : .off
+        // Clawd is on the island only while there are chats, and stays still with Reduce Motion.
+        let canTrick = model.layout.showTop && !AppModel.reduceMotion
+        trickItem?.action = canTrick ? #selector(trickFromMenu) : nil
+        trickItem?.toolTip = canTrick ? nil : AppModel.reduceMotion ? "Reduce Motion is on in System Settings" : "Clawd appears once a chat is open"
         if menu === statusItem?.menu, let c = connectItem {
             let st = Connect.status()
             c.title = st.isConnected ? "Disconnect from Claude Code" : (st.hasInstall ? "Repair Claude Code Connection\u{2026}" : "Connect to Claude Code\u{2026}")

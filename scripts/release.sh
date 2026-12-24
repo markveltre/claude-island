@@ -127,6 +127,8 @@ echo "appcast.xml: $VERSION (build $BUILD), $LEN bytes"
 # 5. verify what people will download
 fail=0
 chk() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi; }
+# One arch at a time: Xcode 27.3's lipo rejects "-verify_arch arm64 x86_64" even on a universal file.
+universal() { lipo "$1" -verify_arch arm64 && lipo "$1" -verify_arch x86_64; }
 V=$(mktemp -d "${TMPDIR:-/tmp}/island-verify.XXXXXX")
 ditto -x -k "$ZIP" "$V"
 VA="$V/Claude Island.app"
@@ -138,8 +140,8 @@ chk "signed with the release certificate (Authority, no team, designated require
 chk "Sparkle helpers signed with the release certificate" 'ok=1; for x in "$VA/Contents/Frameworks/Sparkle.framework" "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"; do [ "$(codesign -dvv "$x" 2>&1 | sed -n "s/^Authority=//p")" = "$CLAUDE_ISLAND_PUBLIC_SIGN_ID" ] || ok=0; done; [ $ok = 1 ]'
 chk "Sparkle.framework present" '[ -f "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" ]'
 chk "Sparkle.framework signed" 'codesign --verify --strict "$VA/Contents/Frameworks/Sparkle.framework" 2>/dev/null'
-chk "universal binary (arm64 + x86_64)" 'lipo "$VA/Contents/MacOS/ClaudeIsland" -verify_arch arm64 x86_64'
-chk "Sparkle.framework universal" 'lipo "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle" -verify_arch arm64 x86_64'
+chk "universal binary (arm64 + x86_64)" 'universal "$VA/Contents/MacOS/ClaudeIsland"'
+chk "Sparkle.framework universal" 'universal "$VA/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"'
 chk "binary finds Sparkle via rpath" 'otool -l "$VA/Contents/MacOS/ClaudeIsland" | grep -q "@executable_path/../Frameworks"'
 chk "SUFeedURL" '[ "$($PB -c "Print :SUFeedURL" "$I")" = "https://raw.githubusercontent.com/$REPO/main/appcast.xml" ]'
 chk "SUPublicEDKey" '[ -n "$($PB -c "Print :SUPublicEDKey" "$I" 2>/dev/null)" ]'

@@ -28,14 +28,13 @@ public enum Act: String, CaseIterable, Codable, Sendable {
     case waveHello, attention
     // rare surprises
     case backflip, moonwalk, peek, juggle, yawnStretch, sneeze
+    // moves (frames in Moves.swift)
+    case dance, jumpAround, spin, jumpRope, lift, guitar, skateboard, snowball
     // ultra-rare
     case rainbow
 
-    /// Regular rare moves and their weights (single table; backflip is the user's favourite at 3x,
-    /// so 3/8 = 37.5% of regular surprises).
-    public static let rareWeights: [(act: Act, weight: Int)] = [
-        (.backflip, 3), (.moonwalk, 1), (.peek, 1), (.juggle, 1), (.yawnStretch, 1), (.sneeze, 1),
-    ]
+    /// How likely a move is next to the others (backflip is the owner's favourite, at 3x).
+    public var weight: Int { self == .backflip ? 3 : 1 }
     public static let ultraRare: [Act] = [.rainbow]
 
     public var duration: TimeInterval {
@@ -52,6 +51,14 @@ public enum Act: String, CaseIterable, Codable, Sendable {
         case .yawnStretch: 2.2
         case .sneeze: 1.4
         case .rainbow: 3.0
+        case .dance: 3.2
+        case .jumpAround: 1.5
+        case .spin: 2.1
+        case .jumpRope: 2.6
+        case .lift: 2.4
+        case .guitar: 3.0
+        case .skateboard: 2.4
+        case .snowball: 2.3
         }
     }
 
@@ -74,6 +81,14 @@ public enum Act: String, CaseIterable, Codable, Sendable {
         case .yawnStretch: "Yawn and stretch"
         case .sneeze: "Sneeze"
         case .rainbow: "Rainbow"
+        case .dance: "Dance"
+        case .jumpAround: "Jump around"
+        case .spin: "Spin"
+        case .jumpRope: "Jump rope"
+        case .lift: "Lift weights"
+        case .guitar: "Play guitar"
+        case .skateboard: "Skateboard"
+        case .snowball: "Snowball toss"
         }
     }
 
@@ -183,11 +198,13 @@ public enum Act: String, CaseIterable, Codable, Sendable {
                          ArtPixel(x: (sparkle * 11 + 5) % 17, y: -2 - (sparkle % 2), paint: .white)]
             let hop = Int(t / 0.3) % 2 == 0 ? 0.0 : -1.0
             return t < duration - 0.2 ? ActFrame(pose: P("open", "up"), dy: hop, props: props, hue: hue) : ActFrame()
+        case .dance, .jumpAround, .spin, .jumpRope, .lift, .guitar, .skateboard, .snowball:
+            return moveFrame(at: t)
         }
     }
 }
 
-private func P(_ eyes: String = "open", _ arms: String = "down", _ feet: String = "both") -> ClawdSprite.Pose {
+func P(_ eyes: String = "open", _ arms: String = "down", _ feet: String = "both") -> ClawdSprite.Pose {
     ClawdSprite.Pose(eyes: eyes, arms: arms, feet: feet)
 }
 
@@ -232,44 +249,54 @@ public struct SeededRNG: RandomNumberGenerator, Sendable {
     }
 }
 
-/// When the island may show a surprise: collapsed, nothing working or needing you, and not quiet.
+/// When Clawd may do a move by himself: collapsed, nobody needs you, nothing working (unless the
+/// owner allows that), and not quiet.
 public struct SurpriseGate: Sendable {
     public var collapsed: Bool
-    public var anyActive: Bool          // a session working or needing you
+    public var needsYou: Bool
+    public var working: Bool
     public var muted: Bool
-    public var quiet: Bool              // Focus / full screen / Claude frontmost (AlertGate says not .show)
+    public var quiet: Bool              // Focus / another app full screen (AlertGate says not .show)
     public var reduceMotion: Bool
-    public init(collapsed: Bool, anyActive: Bool, muted: Bool, quiet: Bool, reduceMotion: Bool) {
-        self.collapsed = collapsed; self.anyActive = anyActive; self.muted = muted
+    public init(collapsed: Bool, needsYou: Bool, working: Bool, muted: Bool, quiet: Bool, reduceMotion: Bool) {
+        self.collapsed = collapsed; self.needsYou = needsYou; self.working = working; self.muted = muted
         self.quiet = quiet; self.reduceMotion = reduceMotion
     }
-    public var allows: Bool { collapsed && !anyActive && !muted && !quiet && !reduceMotion }
+    public func allows(whileWorking: Bool) -> Bool {
+        collapsed && !needsYou && (whileWorking || !working) && !muted && !quiet && !reduceMotion
+    }
 }
 
 /// One cheap scheduler: the app keeps a single one-shot timer for `nextDelay()`; when it fires it
 /// asks `roll` (gated), plays the act if any, and re-arms. Nothing runs in between.
 public struct SurpriseScheduler<R: RandomNumberGenerator> {
-    public static var minDelay: TimeInterval { 20 * 60 }
-    public static var maxDelay: TimeInterval { 40 * 60 }
-    public static var ultraRareOdds: Int { 200 }
     public var rng: R
+    private var last: Act?
     public init(rng: R) { self.rng = rng }
 
-    public mutating func nextDelay() -> TimeInterval {
-        Double.random(in: Self.minDelay...Self.maxDelay, using: &rng)
+    public mutating func nextDelay(_ f: MoveFrequency) -> TimeInterval { Double.random(in: f.delay, using: &rng) }
+
+    /// nil when the gate doesn't allow a move now, or every move is off.
+    public mutating func roll(_ gate: SurpriseGate, _ settings: MoveSettings, now: Date, calendar: Calendar = .current) -> Act? {
+        guard gate.allows(whileWorking: settings.whileWorking) else { return nil }
+        let pool = settings.available(now, calendar: calendar)
+        // With a single move on, he does only that one (no rainbow).
+        if pool.count > 1, Int.random(in: 0..<settings.frequency.ultraRareOdds, using: &rng) == 0 {
+            return Act.ultraRare.randomElement(using: &rng)
+        }
+        return pick(from: pool)
     }
 
-    /// nil when the gate doesn't allow a surprise now (no roll is spent).
-    public mutating func roll(_ gate: SurpriseGate) -> Act? {
-        guard gate.allows else { return nil }
-        if Int.random(in: 0..<Self.ultraRareOdds, using: &rng) == 0 { return Act.ultraRare.randomElement(using: &rng) }
-        let total = Act.rareWeights.reduce(0) { $0 + $1.weight }
-        var pick = Int.random(in: 0..<total, using: &rng)
-        for (act, w) in Act.rareWeights {
-            if pick < w { return act }
-            pick -= w
+    /// A weighted pick, never the same move twice in a row when there is a choice.
+    public mutating func pick(from pool: [Act]) -> Act? {
+        let fresh = pool.count > 1 ? pool.filter { $0 != last } : pool
+        guard !fresh.isEmpty else { return nil }
+        var n = Int.random(in: 0..<fresh.reduce(0) { $0 + $1.weight }, using: &rng)
+        for a in fresh {
+            if n < a.weight { last = a; return a }
+            n -= a.weight
         }
-        return Act.rareWeights[0].act
+        return nil
     }
 }
 

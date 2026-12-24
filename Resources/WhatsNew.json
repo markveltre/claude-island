@@ -1,6 +1,17 @@
 {
   "versions": [
     {
+      "version": "1.0.5",
+      "title": "Clawd learned some moves",
+      "bullets": [
+        { "symbol": "figure.dance", "text": "Clawd now dances, jumps rope, lifts weights, skateboards and more beside the notch. In winter he throws snowballs." },
+        { "symbol": "slider.horizontal.3", "text": "Pick his moves and how often he does them: Wardrobe and Moves… in the menu. Point at a move to preview it." },
+        { "symbol": "wand.and.stars", "text": "Want one right now? Right-click the island and choose Do a Trick." },
+        { "symbol": "checklist", "text": "A finished chat no longer shows an old plan's count, like 4 of 5." },
+        { "symbol": "macbook", "text": "On macOS 27, the thin gap above the island is gone and it behaves again when you switch to a full-screen app." }
+      ]
+    },
+    {
       "version": "1.0.4",
       "title": "Updates take care of themselves",
       "bullets": [

@@ -118,6 +118,10 @@ final class AppModel: ObservableObject {
     var finishLog = FinishLog()
     var surprises = SurpriseScheduler(rng: SeededRNG(seed: UInt64(Date().timeIntervalSince1970 * 1000)))
     var surpriseTimer: Timer?
+    /// The last quiet check, for Nonstop moves (see surpriseDue).
+    var lastCalm: (at: Date, calm: Bool)?
+    /// Counts app / Space / Focus changes: a quiet check that began before one is out of date.
+    var quietChanges = 0
     /// Rows the user cleared from the island (the Claude sessions are untouched).
     var cleared: ClearedSessions = Wardrobe.loadCleared()
     /// Header Clear capsule: its frame (panel coordinates) and the "Clear All?" confirm state.
@@ -280,6 +284,8 @@ final class AppModel: ObservableObject {
             sleepyAfterCelebration = false
             lastBusyAt = Date()
         }
+        // The wave shows at once; only a trick the owner asked for after a chat began waiting plays on.
+        if let a = act, sessions.contains(where: { $0.state == .needsYou && (!a.asked || $0.stateSince > a.since) }) { stopMove() }
         if celebration.update(sessions, now: Date()) { celebrateRequested = true }
         ensureSummaries()
         pruneSentAnswers()
@@ -477,6 +483,7 @@ final class AppModel: ObservableObject {
         muteUntil = until
         Mute.save(until, AppPaths.defaults)
         IslandLog.write("mute until=\(until.map { ISO8601DateFormatter().string(from: $0) } ?? "off")")
+        if until != nil { stopMove() }
         if until != nil { pendingAlerts.removeAll() }   // held alerts are not replayed after a mute
         scheduleMuteExpiry()
     }
@@ -508,6 +515,7 @@ final class AppModel: ObservableObject {
             snd.play()
         }
         guard mode != .expanded else { return }   // list is open: the row itself shows it
+        stopMove()                                // also when a bulge is already up
         bulge = b
         setMode(.bulge)
         bulgeTimer?.invalidate()
@@ -521,6 +529,8 @@ final class AppModel: ObservableObject {
 
     /// Re-checks quiet (off main) and releases held alerts if it is no longer quiet.
     func releaseHeldAlerts() {
+        quietChanges += 1
+        lastCalm = nil      // what was calm may not be any more (a full-screen video, Focus)
         processAlerts([])
         helloIfNewDay(present: !Self.screenLocked)   // a calm moment: retry a denied daily wave
     }
@@ -552,6 +562,7 @@ final class AppModel: ObservableObject {
         if m != .bulge { bulgeTimer?.invalidate() }
         if Self.debugFlag { IslandLog.write("mode \(mode) -> \(m)") }
         mode = m
+        if m != .collapsed { stopMove() }
         onModeChange?(m)
     }
 

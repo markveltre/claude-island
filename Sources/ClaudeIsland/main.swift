@@ -6,6 +6,9 @@ import IslandCore
 //   ClaudeIsland --render-onboarding <dir>      every tour page to PNG (offscreen ImageRenderer)
 //   ClaudeIsland --render-answers <dir>         the answer panel's states to PNG (offscreen)
 //   ClaudeIsland --render-rows <dir>           list rows in each state + bulges, to PNG (offscreen)
+//   ClaudeIsland --render-moves <dir>          every move as a film strip + the Moves tab, to PNG (offscreen)
+//   ClaudeIsland --check-moves                 when moves stop and start (scratch support dir, FORCE_QUIET=0)
+//   ClaudeIsland --measure-moves [seconds]     processor use of Nonstop moves (needs a scratch CLAUDE_ISLAND_SUPPORT)
 //   ClaudeIsland --print-nesting                live sessions and which fold under which (read-only)
 //   ClaudeIsland --render-nesting <dir>         helper lines under a row, to PNG (offscreen)
 //   ClaudeIsland --render-whatsnew <dir> [<WhatsNew.json>]   the what's-new card, to PNG (offscreen)
@@ -64,6 +67,22 @@ enum CLI {
             return MainActor.assumeIsolated {
                 NSApplication.shared.setActivationPolicy(.prohibited)   // never shows anything
                 return RowRenders.render(to: URL(fileURLWithPath: a[1], isDirectory: true))
+            }
+        case "--render-moves":
+            guard a.count >= 2 else { return usage() }
+            return MainActor.assumeIsolated {
+                NSApplication.shared.setActivationPolicy(.prohibited)   // never shows anything
+                return MoveRenders.render(to: URL(fileURLWithPath: a[1], isDirectory: true))
+            }
+        case "--check-moves":
+            return MainActor.assumeIsolated {
+                NSApplication.shared.setActivationPolicy(.prohibited)   // never shows anything
+                return MoveRenders.check()
+            }
+        case "--measure-moves":
+            return MainActor.assumeIsolated {
+                NSApplication.shared.setActivationPolicy(.prohibited)   // never shows anything
+                return MoveRenders.measure(seconds: a.count >= 2 ? Double(a[1]) ?? 20 : 20)
             }
         case "--print-nesting":
             return printNesting()

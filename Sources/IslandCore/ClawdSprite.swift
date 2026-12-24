@@ -36,6 +36,8 @@ public enum ClawdSprite {
         "left":   [("\u{259F}\u{2588}\u{2588}\u{2588}\u{259F}\u{2588}", false)],
         "right":  [("\u{2588}\u{259F}\u{2588}\u{2588}\u{2588}\u{259F}", false)],
         "closed": [("\u{2582}", true), ("\u{2588}\u{2588}\u{2588}", false), ("\u{2582}", true), ("\u{2588}", false)],
+        // Not in the CLI: seen from behind (the spin), so no eyes.
+        "back":   [("\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}", false)],
     ]
     public static let feet: [String: String] = [
         "both":  " \u{259D}\u{259D}   \u{259D}\u{259D} ",

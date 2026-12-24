@@ -68,46 +68,11 @@ enum Quiet {
         return data.contains { (($0["storeAssertionRecords"] as? [Any])?.isEmpty == false) }
     }
 
-    /// True when the frontmost app is in a full-screen space (or covers a whole screen, e.g. games).
-    /// Signals, none of which need Screen Recording permission:
-    ///  * the Dock shows a "Fullscreen Backdrop" window behind full-screen spaces (name, when readable)
-    ///  * without names: the Dock has 2+ on-screen windows the size of a screen (wallpaper + backdrop)
-    ///  * the frontmost app has a layer-0 window exactly the size of a screen
-    /// On notched screens a full-screen window sits below the notch, so it is not screen-sized; a zoomed
-    /// window has the same bounds, which is why the Dock backdrop is the main signal.
+    /// See ScreenWindows.isFullScreen.
     static func frontmostIsFullScreen(_ i: Input) -> Bool {
         guard let front = i.frontPID,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
                 as? [[String: Any]] else { return false }
-        return detectFullScreen(windows: list, frontPID: front, screenSizes: i.screenSizes)
-    }
-
-    static func detectFullScreen(windows: [[String: Any]], frontPID: Int32, screenSizes: [CGSize]) -> Bool {
-        func size(_ w: [String: Any]) -> CGSize? {
-            guard let b = w[kCGWindowBounds as String] as? [String: Any],
-                  let width = (b["Width"] as? NSNumber)?.doubleValue,
-                  let height = (b["Height"] as? NSNumber)?.doubleValue else { return nil }
-            return CGSize(width: width, height: height)
-        }
-        func screenSized(_ s: CGSize) -> Bool {
-            screenSizes.contains { abs($0.width - s.width) < 1 && abs($0.height - s.height) < 1 }
-        }
-        var dockFullSize = 0
-        var frontHasWindow = false
-        for w in windows {
-            let owner = w[kCGWindowOwnerName as String] as? String
-            let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
-            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
-            guard let sz = size(w) else { continue }
-            if owner == "Dock" {
-                if (w[kCGWindowName as String] as? String) == "Fullscreen Backdrop" { return true }
-                if screenSized(sz) && layer < 0 { dockFullSize += 1 }
-            }
-            if pid == frontPID && layer == 0 {
-                frontHasWindow = true
-                if screenSized(sz) { return true }
-            }
-        }
-        return frontHasWindow && dockFullSize >= 2
+        return ScreenWindows.isFullScreen(windows: list, frontPID: front, screenSizes: i.screenSizes)
     }
 }

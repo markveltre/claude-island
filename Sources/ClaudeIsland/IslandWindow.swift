@@ -71,7 +71,9 @@ struct IslandLayout: Equatable {
         // Fixed panel: widest state + overshoot room, tallest state + overshoot room.
         let maxStrip = g.notchWidth + 2 * (WingLayout.maxRight + 8)
         let w = max(NotchGeometry.expandedWidth, NotchGeometry.bulgeWidth, maxStrip + 40) + 2 * overshoot
-        let h = g.height + 34 + listHeight(rows: 6) + maxExtra + overshoot
+        // Whole points: the notch can be 33.5 pt tall (macOS 27), and a window with a fractional height is
+        // rounded by the window server, which left a hairline of wallpaper above the island.
+        let h = (g.height + 34 + listHeight(rows: 6) + maxExtra + overshoot).rounded(.up)
         L.window = NSRect(x: (g.screenFrame.midX - w / 2).rounded(), y: g.screenFrame.maxY - h, width: w, height: h)
         let mid = g.screenFrame.midX - L.window.minX          // notch centre, panel-local
         let notchMinX = mid - g.notchWidth / 2
@@ -149,16 +151,10 @@ enum MenuBarObstacles {
         // Visible status items: window bounds need no Screen Recording permission.
         if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] {
             if let front = i.frontPID, front != i.me {
-                fullScreen = Quiet.detectFullScreen(windows: list, frontPID: front, screenSizes: i.screenSizes)
+                fullScreen = ScreenWindows.isFullScreen(windows: list, frontPID: front, screenSizes: i.screenSizes)
             }
-            for w in list where (w[kCGWindowLayer as String] as? Int) == statusLevel
-                && (w[kCGWindowOwnerPID as String] as? Int32) != i.me {
-                guard let b = w[kCGWindowBounds as String] as? [String: Any],
-                      let x = (b["X"] as? NSNumber)?.doubleValue, let y = (b["Y"] as? NSNumber)?.doubleValue,
-                      let wd = (b["Width"] as? NSNumber)?.doubleValue, let h = (b["Height"] as? NSNumber)?.doubleValue,
-                      abs(y - cgTop) < 2, h <= i.barHeight + 4, wd > 0 else { continue }
-                out.append(x...(x + wd))
-            }
+            out = ScreenWindows.statusItems(windows: list, me: i.me, statusLevel: statusLevel, barTop: cgTop,
+                                            barHeight: i.barHeight, screenSizes: i.screenSizes)
         }
         // App menu titles, only if Accessibility is already granted (never prompts).
         guard i.readMenus else { return Result(statusItems: out, menus: nil, fullScreen: fullScreen) }
@@ -460,7 +456,8 @@ final class IslandController {
         }
         let trigger = (model.mode == .bulge ? L.shape : L.strip).insetBy(dx: -IslandLayout.hoverMargin, dy: -IslandLayout.hoverMargin)
         let openArea = L.shape.insetBy(dx: -IslandLayout.hoverMargin, dy: -IslandLayout.hoverMargin)
-        let sample = HoverMachine.Sample(x: q.x, y: q.y, inTrigger: trigger.contains(q), inOpenArea: openArea.contains(q),
+        let sample = HoverMachine.Sample(x: q.x, y: q.y, inTrigger: trigger.contains(q) && model.act?.asked != true,   // a trick from the right-click menu plays out under the pointer
+                                         inOpenArea: openArea.contains(q),
                                          buttonDown: NSEvent.pressedMouseButtons != 0,
                                          hasSessions: !model.sessions.isEmpty, menuBarHidden: fullScreen)
         apply(hover.mouse(sample, at: Date()))

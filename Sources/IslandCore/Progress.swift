@@ -62,6 +62,10 @@ public struct ProgressTracker: Equatable, Sendable {
     public var turnDone: Int { items.filter { $0.turn == turn && $0.status == .completed }.count }
     /// Progress to show: an open turn that touched at least one item.
     public var hasCurrent: Bool { turnOpen && turnTotal > 0 }
+    /// Show the list on the row only while it belongs to the latest request (made or updated since
+    /// the last prompt), as the desktop app shows a plan only under the reply that made it. A later
+    /// request that never touches the plan hides it, so an old "4 of 5" never sits under "Finished".
+    public var isLatest: Bool { turnTotal > 0 }
 
     public mutating func newTurn() { turn += 1; turnOpen = true; completedAt = nil }
     /// `finished`: the reply ended normally (Stop), not by Esc / an error.

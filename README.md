@@ -36,7 +36,8 @@ Hover to see the list, click a row to jump to that session.
 - **Quiet when it should be.** Mute for an hour or until tomorrow; it holds alerts in Focus and while another app (a video, a presentation) is full screen. Alerts still
   pop up while you're in Claude, full screen included.
 - **Tidy.** Clear finished chats from the island (the sessions keep running).
-- **Wardrobe.** Seasonal outfits, unlockable hats and rare surprises for Clawd, worn by every Clawd on the island.
+- **Wardrobe.** Seasonal outfits and unlockable hats for Clawd, worn by every Clawd on the island.
+- **Moves.** Clawd dances, backflips, skateboards and more on the closed island. Pick the moves and how often, or have him do a trick right away.
 - **Guided tour** on first launch (reopen it anytime with **Show Tutorial…**).
 - **Updates that install themselves** at a quiet moment (Sparkle, EdDSA-signed), then a short
   "What's new" card drops from the notch.

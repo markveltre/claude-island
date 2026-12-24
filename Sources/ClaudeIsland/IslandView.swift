@@ -87,11 +87,11 @@ struct WingContent: View {
         let bar = layout.notchHeight
         if w.chin {
             HStack(spacing: 8) {
-                critter(mood: mood, animating: animating, size: 22)
+                critter(mood: mood, animating: animating, size: 18)
                 StatusDotsView(model: model, width: 60)
             }
             .frame(width: layout.strip.width, height: NotchGeometry.chinHeight)
-            .offset(y: layout.strip.height - NotchGeometry.chinHeight)
+            .frame(height: layout.strip.height, alignment: .bottom)   // the chin is the strip's bottom part
         } else {
             HStack(spacing: 0) {
                 critter(mood: mood, animating: animating, size: min(CGFloat(w.left) - 4, 24))
@@ -353,7 +353,7 @@ struct SessionRow: View {
                     .lineLimit(1).truncationMode(RowText.isPathLike(detail) ? .middle : .tail)
                     .help(session.state == .working ? (session.toolDetail ?? "") : "")
                 HStack(spacing: 6) {
-                    if session.progress.total > 0 {
+                    if session.progress.isLatest {
                         MiniBar(fraction: Double(session.progress.done) / Double(max(session.progress.total, 1)))
                             .opacity(session.progress.hasCurrent ? 1 : 0.45)   // not this turn's (or turn over)
                         Text(RowText.steps(done: session.progress.done, total: session.progress.total))
@@ -367,7 +367,7 @@ struct SessionRow: View {
                             .accessibilityLabel(Text(estimate.spoken))
                     }
                 }
-                .frame(height: session.progress.total == 0 && estimate == nil ? 0 : 12)
+                .frame(height: !session.progress.isLatest && estimate == nil ? 0 : 12)
                 .clipped()
             }
             Image(systemName: previewing ? "text.bubble.fill" : "text.bubble")
@@ -543,7 +543,8 @@ struct MuteMenuItems: View {
 
 struct AppMenuItems: View {
     var body: some View {
-        Button("Wardrobe\u{2026}") { WardrobeWindow.show() }
+        Button("Do a Trick") { AppDelegate.shared?.model.doTrick() }
+        Button("Wardrobe and Moves\u{2026}") { WardrobeWindow.show() }
         Button("Show Tutorial\u{2026}") { OnboardingWindow.show() }
         Divider()
         Button("What's New\u{2026}") { AppDelegate.shared?.model.showWhatsNewFromMenu() }

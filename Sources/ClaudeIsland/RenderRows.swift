@@ -67,6 +67,14 @@ enum RowRenders {
             .frame(width: NotchGeometry.bulgeWidth).background(Color.black))
         write("bulge-done", BulgeView(model: model, bulge: Bulge(title: "Fix the broken links", subtitle: "Fixed 4 links in README.md", state: .done), animating: false)
             .frame(width: NotchGeometry.bulgeWidth).background(Color.black))
+        // The collapsed strip on a 33.5 pt notch, beside the notch and as a chin under it.
+        let geo = NotchGeometry(screenFrame: NSRect(x: 0, y: 0, width: 1710, height: 1107), notchWidth: 185, height: 33.5, hasNotch: true)
+        for (name, w) in [("strip-wings", WingLayout(left: 26, right: 34, chin: false)), ("strip-chin", WingLayout(left: 0, right: 0, chin: true))] {
+            let L = IslandLayout.make(geo: geo, mode: .collapsed, rows: rows.count, hasSessions: true, wings: w)
+            if L.window != L.window.integral || L.window.maxY != geo.screenFrame.maxY { print("panel not on whole points: \(L.window)"); failures += 1 }
+            write(name, WingContent(model: model, layout: L).frame(width: L.strip.width, height: L.strip.height)
+                .background(Color.black).clipped().padding(8).background(Color.blue))
+        }
         return failures == 0 ? 0 : 1
     }
 

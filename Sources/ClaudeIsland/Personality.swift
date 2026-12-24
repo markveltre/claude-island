@@ -6,6 +6,8 @@ import IslandCore
 struct ActPlay: Equatable {
     var act: Act
     var since: Date
+    /// The owner asked for it (Do a Trick), so a chat that already needed them doesn't stop it.
+    var asked = false
 }
 
 extension Act {
@@ -25,7 +27,7 @@ extension Act {
 /// instances). Stats and cleared rows: small JSON files in Application Support (counts and session
 /// ids only, no content).
 enum Wardrobe {
-    static let choicesKey = "wardrobe.choices", seasonalKey = "wardrobe.seasonal", helloKey = "hello.lastDay"
+    static let choicesKey = "wardrobe.choices", seasonalKey = "wardrobe.seasonal", helloKey = "hello.lastDay", movesKey = "moves.settings"
     static var statsURL: URL { AppPaths.support.appendingPathComponent("stats.json") }
     static var clearedURL: URL { AppPaths.support.appendingPathComponent("cleared.json") }
 
@@ -40,6 +42,11 @@ enum Wardrobe {
     }
     static func loadSeasonal() -> Bool { AppPaths.defaults.object(forKey: seasonalKey) as? Bool ?? true }
     static func saveSeasonal(_ on: Bool) { AppPaths.defaults.set(on, forKey: seasonalKey) }
+
+    static func loadMoves() -> MoveSettings {
+        AppPaths.defaults.data(forKey: movesKey).flatMap { try? JSONDecoder().decode(MoveSettings.self, from: $0) } ?? MoveSettings()
+    }
+    static func saveMoves(_ m: MoveSettings) { AppPaths.defaults.set(try? JSONEncoder().encode(m), forKey: movesKey) }
 
     static func loadStats() -> IslandStats {
         (try? Data(contentsOf: statsURL)).flatMap { try? JSONDecoder().decode(IslandStats.self, from: $0) } ?? IslandStats()
@@ -62,6 +69,7 @@ final class WardrobeState: ObservableObject {
     @Published var seasonalOn: Bool = Wardrobe.loadSeasonal()
     @Published var stats: IslandStats = Wardrobe.loadStats()
     @Published var worn: [Accessory] = []
+    @Published var moves: MoveSettings = Wardrobe.loadMoves()
 }
 
 extension AppModel {
@@ -93,12 +101,12 @@ extension AppModel {
     /// else is skipped.
     /// Returns whether the act started.
     @discardableResult
-    func play(_ a: Act) -> Bool {
+    func play(_ a: Act, asked: Bool = false) -> Bool {
         let now = Date()
         if let cur = act, now.timeIntervalSince(cur.since) < cur.act.duration, cur.act.priority > a.priority { return false }
         if Self.reduceMotion && !a.isCelebration { IslandLog.write("act \(a.rawValue) skipped (Reduce Motion)"); return false }
         IslandLog.write("act \(a.rawValue)")
-        act = ActPlay(act: a, since: now)
+        act = ActPlay(act: a, since: now, asked: asked)
         if Act.ultraRare.contains(a), !stats.sawUltraRare { stats.sawUltraRare = true; saveStats() }
         actTimer?.invalidate()
         let t = Timer(fire: now.addingTimeInterval(a.duration), interval: 0, repeats: false) { [weak self] _ in
@@ -106,6 +114,7 @@ extension AppModel {
                 guard let self, self.act?.since == now else { return }
                 self.act = nil                       // the act's TimelineView goes away: nothing redraws
                 if a == .party || a == .bigParty { self.sleepyAfterCelebration = true }
+                if self.moves.frequency == .nonstop { self.scheduleSurprise() }   // the pause counts from here
             }
         }
         t.tolerance = 0.05
@@ -190,14 +199,27 @@ extension AppModel {
         }
     }
 
-    // MARK: rare surprises
+    // MARK: moves
 
-    /// One one-shot timer, 20-40 min out (CLAUDE_ISLAND_SURPRISE_EVERY=<s> in a scratch instance for
-    /// evidence runs). Nothing runs in between.
-    func scheduleSurprise() {
+    var moves: MoveSettings { wardrobe.moves }
+
+    func setMoves(_ m: MoveSettings) {
+        guard m != moves else { return }
+        let sooner = m.frequency != moves.frequency
+        wardrobe.moves = m
+        Wardrobe.saveMoves(m)
+        if let a = act, a.act.isMove, !a.asked, !m.isOn(a.act) { stopMove() }
+        if sooner { scheduleSurprise() }   // a new pace starts now, not after the old wait
+    }
+
+    /// One one-shot timer until the next move (CLAUDE_ISLAND_SURPRISE_EVERY=<s> in a scratch instance
+    /// for evidence runs). Nothing runs in between.
+    func scheduleSurprise(after wait: TimeInterval? = nil) {
         surpriseTimer?.invalidate()
         let every = AppPaths.isScratch ? ProcessInfo.processInfo.environment["CLAUDE_ISLAND_SURPRISE_EVERY"].flatMap(Double.init) : nil
-        let delay = every ?? surprises.nextDelay()
+        // Nonstop while a chat works: a few seconds of typing between moves, so you can see it works.
+        let typing = moves.frequency == .nonstop && sessions.contains { $0.state == .working }
+        let delay = every ?? wait ?? (typing ? 3 : surprises.nextDelay(moves.frequency))
         let t = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.surpriseDue() }
         }
@@ -208,18 +230,56 @@ extension AppModel {
 
     nonisolated(unsafe) static var testSurprisesOff = false
 
+    /// Collapsed with Clawd on show, and somebody could be looking.
+    private var canMove: Bool {
+        mode == .collapsed && layout.showTop && act == nil && !Self.reduceMotion
+            && !Self.screenLocked && CGDisplayIsAsleep(CGMainDisplayID()) == 0
+    }
+
     private func surpriseDue() {
-        defer { scheduleSurprise() }
+        // Nonstop re-arms when the move ends (see `play`); until something plays, look again in 5 s.
+        scheduleSurprise(after: moves.frequency == .nonstop ? 5 : nil)
         if Self.testSurprisesOff { return }
-        guard mode == .collapsed, layout.showTop, act == nil else { return }
+        // Ruled out without the quiet check (window list): nothing to play, muted, or a chat in the way.
+        guard canMove, !moves.available(Date()).isEmpty, moveGate(calm: true).allows(whileWorking: moves.whileWorking) else { return }
+        // Nonstop asks every few seconds: one quiet check (window list) covers 10 s of moves.
+        if let q = lastCalm, Date().timeIntervalSince(q.at) < 10 { rollMove(calm: q.calm && !isMuted); return }
+        let asOf = quietChanges
         whenCalm { [weak self] calm in
-            guard let self, self.layout.showTop, self.act == nil else { return }
-            // Re-checked on main after the background quiet check, right before playing.
-            let active = self.sessions.contains { $0.state == .working || $0.state == .needsYou }
-            let gate = SurpriseGate(collapsed: self.mode == .collapsed, anyActive: active, muted: self.isMuted,
-                                    quiet: !calm, reduceMotion: Self.reduceMotion)
-            if let a = self.surprises.roll(gate) { self.play(a) }
+            guard let self, self.quietChanges == asOf else { return }   // changed meanwhile: next time
+            if self.moves.frequency == .nonstop { self.lastCalm = (Date(), calm) }
+            self.rollMove(calm: calm)
         }
+    }
+
+    /// Everything is looked at again here, right before playing (the quiet check ran in the background).
+    private func rollMove(calm: Bool) {
+        guard canMove else { return }
+        if let a = surprises.roll(moveGate(calm: calm), moves, now: Date()) { play(a) }
+    }
+
+    private func moveGate(calm: Bool) -> SurpriseGate {
+        SurpriseGate(collapsed: mode == .collapsed, needsYou: sessions.contains { $0.state == .needsYou },
+                     working: sessions.contains { $0.state == .working }, muted: isMuted,
+                     quiet: !calm, reduceMotion: Self.reduceMotion)
+    }
+
+    /// "Do a Trick": plays one of the switched-on moves right away, whatever the timing or mute (the
+    /// owner asked). Returns it, nil if it can't play (Reduce Motion).
+    @discardableResult
+    func doTrick(_ wanted: Act? = nil) -> Act? {
+        let on = moves.available(Date())
+        guard let a = wanted ?? surprises.pick(from: on.isEmpty ? Act.moves.filter { $0.inSeason(Date()) } : on) else { return nil }
+        if mode == .expanded { setMode(.collapsed) }   // Clawd is on the closed island
+        return play(a, asked: true) ? a : nil
+    }
+
+    /// Alerts and an opening list come first: the move ends at once.
+    func stopMove() {
+        guard let a = act, a.act.isMove else { return }
+        actTimer?.invalidate()
+        act = nil
+        if moves.frequency == .nonstop { scheduleSurprise(after: 5) }
     }
 
     // MARK: reactions

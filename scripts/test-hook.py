@@ -169,7 +169,7 @@ def start_answer(support, data=QUESTION, seconds=None, argv=None, path=None):
     if seconds is not None: env["CLAUDE_ISLAND_ANSWER_SECONDS"] = str(seconds)
     if path: env["PATH"] = path + ":" + env["PATH"]
     pr = subprocess.Popen(argv or [ANSWER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-    pr.stdin.write(data); pr.stdin.close()
+    pr.stdin.write(data); pr.stdin.close(); pr.stdin = None   # Python 3.9 communicate() flushes a closed stdin
     return pr
 
 def requests(support):
